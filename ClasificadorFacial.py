@@ -18,7 +18,7 @@ class FacialImageClassifier:
         self.use_output_as_reference = use_output_as_reference
         self.max_reference_images = max_reference_images
         self.known_faces_data = {}
-        self.image_formats = {'.jpg', '.jpeg', '.png', '.bmp', '.gif'}
+        self.image_formats = {'.jpg', '.jpeg', '.png', '.bmp', '.gif', '.webp'}
         self.video_formats = {'.mp4', '.avi', '.mov', '.mkv', '.flv', '.wmv'}
         self.log_callback = None
         self.is_running = False

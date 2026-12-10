@@ -10,7 +10,7 @@ from moviepy import VideoFileClip
 
 # Configuración de ffmpeg y ffprobe
 os.environ["FFMPEG_BINARY"] = "/opt/homebrew/bin/ffmpeg"  # Cambia esto por la ruta en tu sistema
-os.environ["FFPROBE_BINARY"] = "/opt/homebrew/bin/ffprobe"
+os.environ["ffprobe_BINARY"] = "/opt/homebrew/bin/ffprobe"
 
 class Clasificador:
     def __init__(self):
@@ -22,7 +22,7 @@ class Clasificador:
         ancho = self.ventana.winfo_screenwidth()
         alto = self.ventana.winfo_screenheight()
         self.color = '#2c3e50'
-        self.cursor = self.cursor if platform.system() == 'Darwin' else 'hand2'
+        self.cursor = '' if platform.system() == 'Darwin' else 'hand2'
         
         self.ventana.geometry(f'{ancho}x{alto}+{ancho // 2 - ancho // 2}+{alto // 2 - alto // 2}')
         self.ventana.resizable(True, True)
@@ -73,7 +73,7 @@ class Clasificador:
         self.carpetaDestino = ''    # Carpeta principal
         self.carpetasDestino = {}
         # Extensiones válidas para imágenes y videos
-        self.imagenValida = ('.png', '.jpg', '.jpeg', '.bmp', '.git')
+        self.imagenValida = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.webp')
         self.videoValido = ('.mp4', '.avi', '.mov', '.mkv')
         
         # Crear la interfaz
@@ -113,46 +113,54 @@ class Clasificador:
             self.canvas.yview_scroll(1, "units")
         
     def seleccionarCarpeta(self):
-        """Selecciona la Carpeta de Origen, de la que se extraeran los archivos."""
+        """Selecciona la Carpeta de Origen, de la que se extraerán los archivos."""
         self.carpetaOrigen = filedialog.askdirectory(title='Seleccione la Carpeta de Origen')
         self.cargarElementos()
         
     def carpetaPrincipalDestino(self):
-        """Selecciona la carpeta principal de destino y actualiza los botones con las subcarpetas."""
-        self.carpetaDestino = filedialog.askdirectory(title='Selecione la Carpeta Destino')
+        """Selecciona la carpeta principal de destino y actualiza los botones con las sub carpetas."""
+        self.carpetaDestino = filedialog.askdirectory(title='Seleccione la Carpeta Destino')
         
         if not self.carpetaDestino:
             messagebox.showerror("Error","No seleccionaste ninguna carpeta")
             return
         
-        # Cargar subcarpetas
+        # Cargar sub carpetas
         self.carpetasDestino = {
             folder: os.path.join(self.carpetaDestino, folder)
             for folder in os.listdir(self.carpetaDestino)
             if os.path.isdir(os.path.join(self.carpetaDestino, folder))
         }
         
-        if not self.carpetasDestino: messagebox.showinfo("Información", "No se encontraron subcarpetas en la carpeta seleccionada.")
+        if not self.carpetasDestino: messagebox.showinfo("Información", "No se encontraron sub carpetas en la carpeta seleccionada.")
         else: self.actualizarBotones()
-    
+
     def cargarElementos(self):
-        """Carga las subcarpetas de la carpeta principal."""
-        if not self.carpetaDestino:
+        """Carga imágenes y videos de la carpeta de origen."""
+        if not self.carpetaOrigen:
+            messagebox.showerror(title='Error', message='Por favor, seleccione una carpeta de origen primero.')
             return
-        
-        self.carpetasDestino = {
-            folder: os.path.join(self.carpetaDestino, folder)
-            for folder in os.listdir(self.carpetaDestino)
-            if os.path.isdir(os.path.join(self.carpetaDestino, folder))
-        }
+
+        self.lista = [
+            os.path.join(self.carpetaOrigen, f) for f in os.listdir(self.carpetaOrigen)
+            if f.lower().endswith(self.imagenValida + self.videoValido)
+        ]
+
+        if not self.lista:
+            messagebox.showerror(title='Error', message='No se encontraron imágenes o videos en la carpeta seleccionada.')
+            return
+
+        messagebox.showinfo(title='Proceso Exitoso', message=f'Se cargaron {len(self.lista)} archivos.')
+        self.indiceActual = 0
         self.actualizarBotones()
+        self.mostrarContenido()
 
     def actualizarBotones(self):
         """Actualiza los botones de las categorías en la interfaz."""
         # Eliminar botones previos en el frame derecho
         for widget in self.scrollFrame.winfo_children(): widget.destroy()
         
-        # Crear un botón por cada subcarpeta encontrada
+        # Crear un botón por cada sub carpeta encontrada
         for carpeta, ruta in self.carpetasDestino.items():
             Button(self.scrollFrame, text=carpeta, command=lambda c = carpeta: self.clasificar(c), padx=5, pady=5, cursor=self.cursor).pack(padx=5, pady=5, fill='x')
             
@@ -180,7 +188,7 @@ class Clasificador:
             Button(popup, text='Crear Carpeta', command=lambda: self.agregarNuevaCarpeta(nombre.get(), popup), cursor=self.cursor).pack(pady=10)
     
     def agregarNuevaCarpeta(self, nombreCarpeta, popup):
-        """Agrega una nueva carpeta (subcarpeta) en la carpeta principal."""
+        """Agrega una nueva carpeta (sub carpeta) en la carpeta principal."""
         if not nombreCarpeta:
             messagebox.showerror(title='Error', message='El nombre de la carpeta no puede estar vacío.')
             return
@@ -200,25 +208,6 @@ class Clasificador:
         except Exception as e:
             messagebox.showerror('Error', f'No se pudo crear la carpeta:\n{str(e)}')
             return
-    
-    def cargarElementos(self):
-        """Carga imágenes y videos de la carpeta de origen."""
-        if not self.carpetaOrigen:
-            messagebox.showerror(title='Error', message='Por favor, seleccione una carpeta de origen primero.')
-            return
-        
-        self.lista = [
-            os.path.join(self.carpetaOrigen, f) for f in os.listdir(self.carpetaOrigen)
-            if f.lower().endswith(self.imagenValida + self.videoValido)
-        ]
-        
-        if not self.lista:
-            messagebox.showerror(title='Error', message='No se encontraron imágenes o videos en la carpeta seleccionada.')
-            return
-        
-        messagebox.showinfo(title='Proceso Exitoso', message=f'Se cargaron {len(self.lista)} archivos.')
-        self.indiceActual = 0
-        self.mostrarContenido()
         
     def mostrarContenido(self):
         """Muestra la imagen o el primer cuadro del video actual."""
@@ -237,7 +226,7 @@ class Clasificador:
             if isinstance(widget, Button) and widget.cget("text") == "Reproducir Video":
                 widget.destroy()
         
-        if extension in (self.imagenValida):
+        if extension in self.imagenValida:
             # Mostrar imagen
             imagen = Image.open(contenido)
             # Calcular proporciones para mantener la relación de aspecto
@@ -257,7 +246,7 @@ class Clasificador:
             
             self.etiquetaElemento.config(image=foto)
             self.etiquetaElemento.image = foto
-        elif extension in (self.videoValido):
+        elif extension in self.videoValido:
             # Mostrar primer cuadro del video
             cap = cv2.VideoCapture(contenido)
             ret, frame = cap.read()
@@ -277,80 +266,79 @@ class Clasificador:
             reproducirvideo.pack(pady=10, side='top')
         self.ventana.title(f'Archivo {self.indiceActual + 1} de {len(self.lista)}')
    
-    def reproducirVideo(self, rutaVideo):
-        """Abre un popup y reproduce el video en él."""
-        popupVideo = Toplevel(self.ventana)
-        popupVideo.title('Reproduciendo Video')
-        xPopVideo = self.ventana.winfo_screenwidth() // 2 - 800 // 2 # 800
-        yPopVideo = self.ventana.winfo_screenheight() // 2 - 1000 // 2 # 1000
-        popupVideo.geometry(f'800x1000+{xPopVideo}+{yPopVideo}')
-        
-        # Etiqueta para mostrar los frames del video
-        etiquetaVideo = Label(popupVideo)
-        etiquetaVideo.pack(fill='both', expand=True)
-        
-        # Variable para controlar el hilo del video
-        self.detenerAudio = threading.Event()
-        
-        def reproducirAudio():
-            """Reproduce el audio del video usando Pygame."""
-            clip = VideoFileClip(rutaVideo)
-            audioPath = "temp_audio.mp3"
-            clip.audio.write_audiofile(audioPath, logger=None)
-            
-            pygame.mixer.init()
-            pygame.mixer.music.load(audioPath)  # Carga el audio desde el archivo de video
-            pygame.mixer.music.play()   # Reproducir el audio
-            
-            # Esperar a que se detenga el audio o termine
-            while pygame.mixer.music.get_busy():
-                if self.detenerAudio.is_set():
-                    pygame.mixer.music.stop()
-                    break
-            
-            # Eliminar el archivo de audio temporal
-            if os.path.exists(audioPath):
-                os.remove(audioPath)
-        
-        def reproducir():
-            """Reproduce el video"""
-            ret, frame = cap.read()
-            if not ret or self.detenerAudio.is_set():
-                cap.release()
-                return
-            
-            # Convertir frame a RGB para mostrarlo en Tkinter
-            frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            frame = cv2.resize(frame, (800, 1000))
-            imagen = Image.fromarray(frame)
-            foto = ImageTk.PhotoImage(imagen)
-            etiquetaVideo.config(image=foto)
-            etiquetaVideo.image = foto
-
-            popupVideo.after(int(1000/fps * speed), reproducir)
-            
-        cap = cv2.VideoCapture(rutaVideo)
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        speed = 1
-        if fps == 0: fps = 30
-        elif fps == 30: speed = 1.411
-        elif fps > 30: speed = 0.53
-        
-        reproducir()
-        
-        hiloAudio = threading.Thread(target=reproducirAudio)
-        hiloAudio.start()
-            
-        def cerrarPopup():
-            """Detener audio y cerrar el popup."""
-            self.detenerAudio.set()
-            popupVideo.destroy()
-        
-        # Asociar el cierre del popup con la función cerrar_popup
-        popupVideo.protocol("WM_DELETE_WINDOW", cerrarPopup)
-        
-        # Ejecutar el video en un hilo independiente para no bloquear la interfaz
-        popupVideo.after(int(1000/fps), reproducir)
+    # def reproducirVideo(self, rutaVideo):
+    #     """Abre un popup y reproduce el video en él."""
+    #     popupVideo = Toplevel(self.ventana)
+    #     popupVideo.title('Reproduciendo Video')
+    #     xPopVideo = self.ventana.winfo_screenwidth() // 2 - 800 // 2 # 800
+    #     yPopVideo = self.ventana.winfo_screenheight() // 2 - 1000 // 2 # 1000
+    #     popupVideo.geometry(f'800x1000+{xPopVideo}+{yPopVideo}')
+    #
+    #     # Etiqueta para mostrar los frames del video
+    #     etiquetaVideo = Label(popupVideo)
+    #     etiquetaVideo.pack(fill='both', expand=True)
+    #
+    #     # Variable para controlar el hilo del video
+    #     self.detenerAudio = threading.Event()
+    #
+    #     def reproducirAudio():
+    #         """Reproduce el audio del video usando Pygame."""
+    #         clip = VideoFileClip(rutaVideo)
+    #         audioPath = "temp_audio.mp3"
+    #         clip.audio.write_audiofile(audioPath, logger=None)
+    #
+    #         pygame.mixer.init()
+    #         pygame.mixer.music.load(audioPath)  # Carga el audio desde el archivo de video
+    #         pygame.mixer.music.play()   # Reproducir el audio
+    #
+    #         # Esperar a que se detenga el audio o termine
+    #         while pygame.mixer.music.get_busy():
+    #             if self.detenerAudio.is_set():
+    #                 pygame.mixer.music.stop()
+    #                 break
+    #
+    #         # Eliminar el archivo de audio temporal
+    #         if os.path.exists(audioPath):
+    #             os.remove(audioPath)
+    #
+    #     def reproducir():
+    #         """Reproduce el video"""
+    #         ret, frame = cap.read()
+    #         if not ret or self.detenerAudio.is_set():
+    #             cap.release()
+    #             return
+    #
+    #         # Convertir frame a RGB para mostrarlo en Tkinter
+    #         frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    #         frame = cv2.resize(frame, (800, 1000))
+    #         imagen = Image.fromarray(frame)
+    #         foto = ImageTk.PhotoImage(imagen)
+    #         etiquetaVideo.config(image=foto)
+    #
+    #         popupVideo.after(int(1000/fps * speed), reproducir)
+    #
+    #     cap = cv2.VideoCapture(rutaVideo)
+    #     fps = cap.get(cv2.CAP_PROP_FPS)
+    #     speed = 1
+    #     if fps == 0: fps = 30
+    #     elif fps == 30: speed = 1.411
+    #     elif fps > 30: speed = 0.53
+    #
+    #     reproducir()
+    #
+    #     hiloAudio = threading.Thread(target=reproducirAudio)
+    #     hiloAudio.start()
+    #
+    #     def cerrarPopup():
+    #         """Detener audio y cerrar el popup."""
+    #         self.detenerAudio.set()
+    #         popupVideo.destroy()
+    #
+    #     # Asociar el cierre del popup con la función cerrar_popup
+    #     popupVideo.protocol("WM_DELETE_WINDOW", cerrarPopup)
+    #
+    #     # Ejecutar el video en un hilo independiente para no bloquear la interfaz
+    #     popupVideo.after(int(1000/fps), reproducir)
     
     def clasificar(self, carpeta):
         """Mueve el archivo actual a la carpeta especificada."""

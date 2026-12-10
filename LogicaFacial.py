@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 from deepface import DeepFace
 
+# noinspection PyBroadException
 class FaceBrain:
     def __init__(self, directorioSalida, callbackLog=None, callbackProgreso=None):
         self.directorioSalida = directorioSalida
@@ -52,7 +53,8 @@ class FaceBrain:
 
         return False
 
-    def esRostroValido(self, rutaImagen):
+    @staticmethod
+    def esRostroValido(rutaImagen):
         """Verifica que exista un rostro claro en la imagen."""
         try:
             rostros = DeepFace.extract_faces(
@@ -170,7 +172,7 @@ class FaceBrain:
                     continue
 
                 rutaArchivo = os.path.join(directorioPersona, nombreArchivo)
-                esImagen = nombreArchivo.lower().endswith(('.jpg', '.png', '.jpeg'))
+                esImagen = nombreArchivo.lower().endswith(('.jpg', '.png', '.jpeg', '.webp'))
                 esVideo = nombreArchivo.lower().endswith(('.mp4', '.avi', '.mov', '.mkv'))
 
                 if not (esImagen or esVideo):
@@ -219,7 +221,7 @@ class FaceBrain:
             self.callbackProgreso(totalPersonas, totalPersonas, "Inteligencia Activa")
 
     def _guardarCache(self):
-        """Actualiza el archivo fisico de cache de forma segura"""
+        """Actualiza el archivo físico de caché de forma segura"""
         try:
             with open(self.archivoCache, "wb") as archivo:
                 pickle.dump(self.knownEmbeddings, archivo)
@@ -227,7 +229,8 @@ class FaceBrain:
         except Exception as error:
             self.log(f"Error al guardar cache {error}")
 
-    def calcularDistanciaCoseno(self, representacionOrigen, representacionPrueba):
+    @staticmethod
+    def calcularDistanciaCoseno(representacionOrigen, representacionPrueba):
         a = np.matmul(np.transpose(representacionOrigen), representacionPrueba)
         b = np.sum(np.multiply(representacionOrigen, representacionOrigen))
         c = np.sum(np.multiply(representacionPrueba, representacionPrueba))
@@ -299,8 +302,7 @@ class FaceBrain:
 
         self.knownEmbeddings[nombrePersona] = []
 
-        archivos = [f for f in os.listdir(rutaCarpeta) if
-                    f.lower().endswith(('.jpg', '.png', '.jpeg')) and not f.startswith('._')]
+        archivos = [f for f in os.listdir(rutaCarpeta) if f.lower().endswith(('.jpg', '.png', '.jpeg', '.webp')) and not f.startswith('._')]
         imagenesCargadas = 0
 
         for nombreImagen in archivos:
@@ -320,8 +322,7 @@ class FaceBrain:
                     if representacion and len(representacion) > 0:
                         self.knownEmbeddings[nombrePersona].append(representacion[0]["embedding"])
                         imagenesCargadas += 1
-                except Exception:
-                    pass
+                except Exception: pass
 
-        self.log(f"Persona reentrenada con imagenes validas")
+        self.log(f"Persona reentrenada con imágenes validas")
         self._guardarCache()

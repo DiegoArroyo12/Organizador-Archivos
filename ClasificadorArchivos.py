@@ -4,8 +4,9 @@ import platform
 import uuid
 import time
 import tempfile
-from tkinter import Tk, Label, Button, filedialog, messagebox, Frame, Entry, LabelFrame, Canvas, Toplevel, Scrollbar, StringVar, Listbox, END, ttk, LEFT, RIGHT, BooleanVar, Checkbutton
-from PIL import Image, ImageTk
+from tkinter import Tk, Label, Button, filedialog, messagebox, Frame, Entry, Canvas, Toplevel, Scrollbar, StringVar, \
+    Listbox, END, ttk, LEFT, RIGHT, BooleanVar, Checkbutton, Scale
+from PIL import Image, ImageTk, ImageSequence
 import cv2
 import threading
 import pygame
@@ -31,6 +32,14 @@ COLOR_TEXT = "#ffffff"
 COLOR_TEXT_SEC = "#b9bbbe"
 FONT_MAIN = ("Segoe UI", 10)
 FONT_BOLD = ("Segoe UI", 11, "bold")
+
+
+def cargarIcono(ruta, tamano=(16, 16)):
+    if os.path.exists(ruta):
+        imagen = Image.open(ruta).resize(tamano, Image.Resampling.LANCZOS)
+        return ImageTk.PhotoImage(imagen)
+    return None
+
 
 class Clasificador:
     def __init__(self):
@@ -65,7 +74,7 @@ class Clasificador:
         self.carpetaOrigen = ""
         self.carpetaDestino = ''
         self.carpetasDestino = {}
-        self.imagenValida = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.heic', '.heif', '.bmp')
+        self.imagenValida = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.heic', '.heif', '.bmp', '.webp')
         self.videoValido = ('.mp4', '.avi', '.mov', '.mkv')
         self.historial_movimientos = []
         self.MAX_HISTORIAL = 50
@@ -74,8 +83,39 @@ class Clasificador:
         self.ia_lock = threading.Lock()
         self.ia_analyzing = False
         self.limpiar_archivos_temp_antiguos()
+
+        self.reproduciendoInline = False
+        self.videoPausado = False
+        self.videoSilenciado = False
+        self.arrastrandoBarra = False
+        self.audioListo = False
+        self.idAfterReproduccion = None
+        self.capVideoActual = None
+        self.clipMoviePy = None
+        self.detenerAudio = threading.Event()
+        self.archivoAudioTemp = None
+        self.framesAnimacion = []
+        self.duracionesAnimacion = []
+
+        self.duracionVideo = 0.0
+        self.fpsVideo = 30.0
+        self.tiempoInicioReloj = 0.0
+        self.tiempoBaseVideo = 0.0
+        self.ultimoFrameMostrado = -1
+
+        self.frameControlesVideo = None
+        self.barraProgresoVideo = None
+        self.btnPausaVideo = None
+        self.btnSilencioVideo = None
+        self.lblTiempoVideo = None
+
+        # Iconos
+        self.iconoPlay = cargarIcono("iconos/play.png", (16, 16))
+        self.iconoPausa = cargarIcono("iconos/pausa.png", (16, 16))
+        self.iconoActivarAudio = cargarIcono("iconos/activarAudio.png", (16, 16))
+        self.iconoSilenciarAudio = cargarIcono("iconos/silenciarAudio.png", (16, 16))
         
-        self.ventana.protocol("WM_DELETE_WINDOW", self.cerrar_aplicacion)
+        self.ventana.protocol("WM_DELETE_WINDOW", self.cerrarAplicacion)
         
         self.setup_ui()
         self.ventana.mainloop()
@@ -321,35 +361,35 @@ class Clasificador:
 
         self.ventana.bind_all("<Button-1>", quitar_foco)
 
-    def crearBotonModerno(self, contenedorPadre, texto, comando, colorFondo="#36393f", rutaImagen=None):
+    def crearBotonModerno(self, contenedorPadre, texto, comando, colorFondo="#36393f", rutaImagen=None, tamanoImagen=(24,24), relleno=(20,12), expandir=True):
         boton = Button(
             contenedorPadre,
-            text=texto,
-            command=comando,
-            bg=colorFondo,
-            fg="white",
-            font=FONT_BOLD,
-            bd=0,
-            padx=20,
-            pady=12,
-            cursor=self.cursor,
-            activebackground=colorFondo,
-            activeforeground="white"
+            text = texto,
+            command = comando,
+            bg = colorFondo,
+            fg = "white",
+            font = FONT_BOLD,
+            bd = 0,
+            padx = relleno[0],
+            pady = relleno[1],
+            cursor = self.cursor,
+            activebackground = colorFondo,
+            activeforeground = "white"
         )
 
         if rutaImagen and os.path.exists(rutaImagen):
             try:
-                imagen = Image.open(rutaImagen).resize((24, 24), Image.Resampling.LANCZOS)
+                imagen = Image.open(rutaImagen).resize(tamanoImagen, Image.Resampling.LANCZOS)
                 fotoTk = ImageTk.PhotoImage(imagen)
-                boton.config(image=fotoTk, compound="left", padx=15)
+                boton.config(image = fotoTk, compound = "left" if texto else "center")
                 boton.image = fotoTk
-            except:
-                pass
+            except Exception as e: print(f"Error cargando icono {rutaImagen}: {e}")
 
-        boton.pack(fill='x', padx=15, pady=5)
+        if expandir: boton.pack(fill = 'x', padx = 15, pady = 5)
+        else : boton.pack(side = 'left', padx = 5, pady = 5)
 
-        boton.bind("<Enter>", lambda evento: boton.config(bg=self.adjust_color_lightness(colorFondo, 1.2)))
-        boton.bind("<Leave>", lambda evento: boton.config(bg=colorFondo))
+        boton.bind("<Enter>", lambda evento: boton.config(bg = self.adjust_color_lightness(colorFondo, 1.2)))
+        boton.bind("<Leave>", lambda evento: boton.config(bg = colorFondo))
 
         return boton
 
@@ -623,7 +663,137 @@ class Clasificador:
             self.indiceActual = 0
             self.mostrarContenido()
 
+    def crearControlesVideo(self):
+        self.frameControlesVideo = Frame(self.frame_imagen, bg="#202225", pady=6, padx=10)
+        self.frameControlesVideo.place(relx=0.5, rely=0.98, anchor="s", relwidth=0.95)
+
+        self.btnPausaVideo = self.crearBotonModerno(
+            contenedorPadre = self.frameControlesVideo,
+            texto = '',
+            comando = self.alternarPausaVideo,
+            colorFondo = "#4f545c",
+            rutaImagen = "iconos/pausa.png",
+            tamanoImagen = (16, 16),
+            relleno = (8, 8),
+            expandir = False
+        )
+        self.btnPausaVideo.pack(side="left", padx=(0, 8))
+
+        self.btnSilencioVideo = self.crearBotonModerno(
+            contenedorPadre = self.frameControlesVideo,
+            texto = '',
+            comando = self.alternarSilencioVideo,
+            colorFondo = "#4f545c",
+            rutaImagen = "iconos/silenciarAudio.png",
+            tamanoImagen = (16, 16),
+            relleno = (8, 8),
+            expandir = False
+        )
+        self.btnSilencioVideo.pack(side="left", padx=(0, 10))
+
+        self.barraProgresoVideo = Scale(
+            self.frameControlesVideo,
+            from_ = 0,
+            to = max(1.0, self.duracionVideo),
+            resolution = 0.1,
+            orient = "horizontal",
+            showvalue = False,
+            bg = "#202225",
+            fg = "white",
+            troughcolor = "#40444b",
+            highlightthickness = 0,
+            bd = 0,
+            activebackground = COLOR_ACCENT
+        )
+        self.barraProgresoVideo.pack(side="left", fill="x", expand=True, padx=10)
+
+        self.barraProgresoVideo.bind("<ButtonPress-1>", lambda e: setattr(self, "arrastrandoBarra", True))
+        self.barraProgresoVideo.bind("<ButtonRelease-1>", self.soltarBarraVideo)
+
+        self.lblTiempoVideo = Label(
+            self.frameControlesVideo,
+            text="00:00 / 00:00",
+            bg="#202225",
+            fg="#dcddde",
+            font=("Segoe UI", 9)
+        )
+        self.lblTiempoVideo.pack(side="right", padx=(10, 0))
+
+    def formatearTiempo(self, segundos):
+        minutos = int(segundos // 60)
+        secs = int(segundos % 60)
+        return f"{minutos:02d}:{secs:02d}"
+
+    def obtenerTiempoActualVideo(self):
+        if self.videoPausado:
+            return self.tiempoBaseVideo
+        return self.tiempoBaseVideo + (time.perf_counter() - self.tiempoInicioReloj)
+
+    def alternarPausaVideo(self, event=None):
+        if not self.reproduciendoInline or not self.capVideoActual:
+            return
+
+        if not self.videoPausado:
+            self.tiempoBaseVideo = self.obtenerTiempoActualVideo()
+            self.videoPausado = True
+            if self.btnPausaVideo:
+                self.btnPausaVideo.config(image = self.iconoPlay)
+            if self.audioListo:
+                try:
+                    pygame.mixer.music.pause()
+                except Exception:
+                    pass
+        else:
+            self.tiempoInicioReloj = time.perf_counter()
+            self.videoPausado = False
+            if self.btnPausaVideo:
+                self.btnPausaVideo.config(image = self.iconoPausa)
+            if self.audioListo:
+                try:
+                    pygame.mixer.music.unpause()
+                except Exception:
+                    pass
+
+    def alternarSilencioVideo(self, event=None):
+        self.videoSilenciado = not self.videoSilenciado
+        volumen = 0.0 if self.videoSilenciado else 1.0
+        try:
+            pygame.mixer.music.set_volume(volumen)
+        except Exception:
+            pass
+
+        if self.btnSilencioVideo:
+            imagen = self.iconoActivarAudio if self.videoSilenciado else self.iconoSilenciarAudio
+            self.btnSilencioVideo.config(image = imagen)
+
+    def soltarBarraVideo(self, event):
+        self.arrastrandoBarra = False
+        nuevoSegundo = float(self.barraProgresoVideo.get())
+        self.saltarTiempoVideo(nuevoSegundo)
+
+    def saltarTiempoVideo(self, segundoObjetivo):
+        if not self.capVideoActual:
+            return
+
+        segundoObjetivo = max(0.0, min(segundoObjetivo, self.duracionVideo))
+        frameObjetivo = int(segundoObjetivo * self.fpsVideo)
+
+        self.capVideoActual.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
+        self.tiempoBaseVideo = segundoObjetivo
+        self.tiempoInicioReloj = time.perf_counter()
+        self.ultimoFrameMostrado = -1
+
+        if self.audioListo:
+            try:
+                pygame.mixer.music.play(start=segundoObjetivo)
+                pygame.mixer.music.set_volume(0.0 if self.videoSilenciado else 1.0)
+                if self.videoPausado:
+                    pygame.mixer.music.pause()
+            except Exception:
+                pass
+
     def mostrarContenido(self):
+        self.detenerReproduccionInline()
         if not self.lista: return
         self.current_job_id += 1
         job_id = self.current_job_id
@@ -638,20 +808,28 @@ class Clasificador:
 
         def atajoReproducir(event=None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
-            if ext in self.videoValido: self.reproducirVideo(contenido)
+            self.alternarPausaVideo()
+
+        def atajoSilencio(event=None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            self.alternarSilencioVideo()
 
         # Quitamos los atajos temporalmente por seguridad
         self.ventana.unbind('<r>')
         self.ventana.unbind('<R>')
         self.ventana.unbind('<p>')
         self.ventana.unbind('<P>')
+        self.ventana.unbind('<m>')
+        self.ventana.unbind('<M>')
 
-        # Vinculamos R siempre, pero P solo si es video
+        # Vinculamos R siempre, pero P y M solo si es video
         self.ventana.bind('<r>', atajoRecorte)
         self.ventana.bind('<R>', atajoRecorte)
         if ext in self.videoValido:
             self.ventana.bind('<p>', atajoReproducir)
             self.ventana.bind('<P>', atajoReproducir)
+            self.ventana.bind('<m>', atajoSilencio)
+            self.ventana.bind('<M>', atajoSilencio)
 
         if not self.es_archivo_icloud_descargado(contenido):
             self.ventana.unbind('<r>')
@@ -683,60 +861,56 @@ class Clasificador:
 
         if ext in self.imagenValida:
             try:
-                img = Image.open(contenido)
-                if img.mode != 'RGB': img = img.convert('RGB')
-                img.thumbnail((w_frame, h_frame), Image.Resampling.LANCZOS)
-                foto = ImageTk.PhotoImage(img)
-                self.etiquetaElemento.config(image=foto, text="", compound="none")
-                self.etiquetaElemento.image = foto
+                with Image.open(contenido) as img:
+                    esAnimada = getattr(img, "is_animated", False) and getattr(img, "n_frames", 1) > 1
 
-                btn_edit = self.crearBotonModerno(
+                    if esAnimada:
+                        self.framesAnimacion = []
+                        self.duracionesAnimacion = []
+
+                        for frame in ImageSequence.Iterator(img):
+                            frameCopia = frame.convert('RGB')
+                            frameCopia.thumbnail((w_frame, h_frame), Image.Resampling.LANCZOS)
+                            self.framesAnimacion.append(ImageTk.PhotoImage(frameCopia))
+                            duracion = frame.info.get('duration', 80)
+                            self.duracionesAnimacion.append(max(20, duracion))
+
+                        self.reproduciendoInline = True
+                        self.reproducirAnimacionInline(0)
+                    else:
+                        imgEstatica = img.convert('RGB') if img.mode != 'RGB' else img.copy()
+                        imgEstatica.thumbnail((w_frame, h_frame), Image.Resampling.LANCZOS)
+                        foto = ImageTk.PhotoImage(imgEstatica)
+                        self.etiquetaElemento.config(image=foto, text="", compound="none")
+                        self.etiquetaElemento.image = foto
+
+                btnEdit = self.crearBotonModerno(
                     self.frame_imagen,
                     "Recortar Imagen (R)",
                     lambda: self.abrirEditor(contenido),
                     "#40444b",
-                    "iconos/recortarIcono.png")
-                btn_edit.place(relx=0.95, rely=0.05, anchor="ne")
-            except Exception as e:
+                    "iconos/recortarIcono.png"
+                )
+                btnEdit.place(relx=0.95, rely=0.05, anchor="ne")
+            except Exception as error:
                 self.etiquetaElemento.config(
                     image="",
-                    text=f"No se pudo cargar la imagen:\n\n{e}",
+                    text=f"No se pudo cargar la imagen:\n\n{error}",
                     compound="none",
                     fg="#ed4245"
                 )
-
         elif ext in self.videoValido:
-            cap = cv2.VideoCapture(contenido)
-            ret, frame = cap.read()
-            cap.release()
-            if ret:
-                frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                img_pil = Image.fromarray(frame)
-                img_pil.thumbnail((w_frame, h_frame))
-                foto = ImageTk.PhotoImage(img_pil)
-                self.etiquetaElemento.config(image=foto, text="", compound="none")
-                self.etiquetaElemento.image = foto
+            self.iniciarVideoInline(contenido, w_frame, h_frame)
 
-                btn_play = self.crearBotonModerno(
-                    self.frame_imagen,
-                    "REPRODUCIR (P)",
-                    lambda: self.reproducirVideo(contenido),
-                    COLOR_ACCENT,
-                    "iconos/play.png")
-                btn_play.place(relx=0.5, rely=0.9, anchor="center")
-
-                btn_crop = self.crearBotonModerno(
-                    self.frame_imagen,
-                    "Recortar Video (R)",
-                    lambda: self.abrirEditorVideo(contenido),
-                    "#40444b",
-                    "iconos/recortarIcono.png")
-                btn_crop.place(relx=0.95, rely=0.05, anchor="ne")
-            else:
-                self.etiquetaElemento.config(text="Video sin vista previa", image="", compound="none")
-
-        # Manejo de Documentos (PDF, EXCEL, OTROS)
-        else:
+            btnCrop = self.crearBotonModerno(
+                self.frame_imagen,
+                "Recortar Video (R)",
+                lambda: self.abrirEditorVideo(contenido),
+                "#40444b",
+                "iconos/recortarIcono.png"
+            )
+            btnCrop.place(relx=0.95, rely=0.05, anchor="ne")
+        else: # Manejo de Documentos (PDF, EXCEL, OTROS)
             # Quitamos el atajo de recorte porque no aplica a documentos
             self.ventana.unbind('<r>')
             self.ventana.unbind('<R>')
@@ -901,6 +1075,8 @@ class Clasificador:
                     "• Archivo aún descargándose de iCloud")
                 return
             
+            self.detenerReproduccionInline()
+            
             temp_ref = f"temp_ref_{uuid.uuid4().hex}.jpg"
             cv2.imwrite(temp_ref, frame)
             self.registrar_archivo_temp(temp_ref)
@@ -1001,9 +1177,9 @@ class Clasificador:
             temp_frame_path = None
             es_video = False
 
-            estension = os.path.splitext(image_path)[1].lower()
+            extension = os.path.splitext(image_path)[1].lower()
             
-            if estension in self.videoValido:
+            if extension in self.videoValido:
                 try:
                     cap = cv2.VideoCapture(image_path)
                     length = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -1023,7 +1199,18 @@ class Clasificador:
                 except Exception as e:
                     print(f"Error al extraer frame de video: {e}")
                     return
-
+            elif extension in ('.webp', '.gif'):
+                try:
+                    with Image.open(image_path) as imagenAnimada:
+                        imagenAnimada.seek(0)
+                        frameRgb = imagenAnimada.convert('RGB')
+                        temp_frame_path = f"temp_frame_{uuid.uuid4().hex}.jpg"
+                        frameRgb.save(temp_frame_path, "JPEG")
+                        self.registrar_archivo_temp(temp_frame_path)
+                        img_para_analisis = temp_frame_path
+                except Exception as error:
+                    print(f"Error convirtiendo imagen animada para IA: {error}")
+                    return
             if job_id != self.current_job_id: 
                 if temp_frame_path: self.eliminar_archivo_temp(temp_frame_path)
                 return
@@ -1051,7 +1238,7 @@ class Clasificador:
                             print(f"Error de TensorFlow, reintentando ({intento+1}/{max_intentos})...")
                             time.sleep(0.5)
                             continue
-                        else: raise  # Re-lanzar otros errores
+                        else: raise  # Relanzar otros errores
                     
                 except (PermissionError, IOError) as e:
                     if intento < max_intentos - 1:
@@ -1148,6 +1335,8 @@ class Clasificador:
                         self.cerrarVideoCompletamente()
                     except:
                         pass
+
+                self.detenerReproduccionInline()
 
                 # Eliminación permanente del sistema
                 os.remove(archivoActual)
@@ -1261,8 +1450,7 @@ class Clasificador:
                                 f"No se pudo acceder al archivo después de múltiples intentos.\n"
                                 "Intenta cerrar todas las aplicaciones y esperar unos segundos."
                             )
-            
-            # Resto del código de clasificar() igual...
+                        
             self.historial_movimientos.append({
                 'origen': carpeta_origen,
                 'destino': destino,
@@ -1274,6 +1462,7 @@ class Clasificador:
             if len(self.historial_movimientos) > self.MAX_HISTORIAL:
                 self.historial_movimientos.pop(0)
             
+            self.detenerReproduccionInline()
             shutil.move(contenido, destino)
 
             # Aprendizaje Activo
@@ -1439,119 +1628,108 @@ class Clasificador:
             self.historial_movimientos.append(ultimo)
             messagebox.showerror('Error', f"No se pudo deshacer: {e}")
 
-    def reproducirVideo(self, rutaVideo):
-        # Si ya hay un video reproduciéndose, cerrarlo primero
-        if hasattr(self, 'popup_video_actual') and self.popup_video_actual:
+    def iniciarVideoInline(self, rutaVideo, anchoMax, altoMax):
+        self.capVideoActual = cv2.VideoCapture(rutaVideo)
+        if not self.capVideoActual.isOpened():
+            self.etiquetaElemento.config(text="Video sin vista previa", image="", compound="none")
+            return
+
+        self.fpsVideo = self.capVideoActual.get(cv2.CAP_PROP_FPS)
+        if not self.fpsVideo or self.fpsVideo <= 0:
+            self.fpsVideo = 30.0
+
+        totalFrames = int(self.capVideoActual.get(cv2.CAP_PROP_FRAME_COUNT))
+        self.duracionVideo = totalFrames / self.fpsVideo if totalFrames > 0 else 1.0
+
+        anchoOrig = int(self.capVideoActual.get(cv2.CAP_PROP_FRAME_WIDTH))
+        altoOrig = int(self.capVideoActual.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        escala = min(anchoMax / max(1, anchoOrig), (altoMax - 55) / max(1, altoOrig))
+        anchoDestino = max(1, int(anchoOrig * escala))
+        altoDestino = max(1, int(altoOrig * escala))
+
+        self.reproduciendoInline = True
+        self.videoPausado = False
+        self.audioListo = False
+        self.tiempoBaseVideo = 0.0
+        self.tiempoInicioReloj = time.perf_counter()
+        self.ultimoFrameMostrado = -1
+
+        self.detenerAudio.clear()
+        self.archivoAudioTemp = os.path.join(tempfile.gettempdir(), f"temp_audio_{uuid.uuid4().hex}.mp3")
+
+        self.crearControlesVideo()
+
+        def hiloAudio():
             try:
-                if self.popup_video_actual.winfo_exists():
-                    self.cerrarVideoCompletamente()
-                    time.sleep(0.5)
-            except:
-                pass
+                self.clipMoviePy = VideoFileClip(rutaVideo)
+                if self.clipMoviePy.audio and not self.detenerAudio.is_set():
+                    self.clipMoviePy.audio.write_audiofile(self.archivoAudioTemp, logger=None)
+                    self.clipMoviePy.close()
+                    self.clipMoviePy = None
 
-        popupVideo = Toplevel(self.ventana)
-        self.popup_video_actual = popupVideo
-        self.ruta_video_actual = rutaVideo  # Guardar ruta
-
-        popupVideo.title('Reproductor')
-        popupVideo.bind('<Escape>', lambda e: self.cerrarVideoCompletamente())
-        popupVideo.configure(bg="black")
-
-        w_pop, h_pop = 800, 1000
-        x = self.ventana.winfo_screenwidth() // 2 - w_pop // 2
-        y = self.ventana.winfo_screenheight() // 2 - h_pop // 2
-        popupVideo.geometry(f'{w_pop}x{h_pop}+{x}+{y}')
-        popupVideo.focus_set()
-        
-        etiquetaVideo = Label(popupVideo, bg="black")
-        etiquetaVideo.pack(fill='both', expand=True)
-        
-        self.video_activo = True
-        self.detenerAudio = threading.Event()
-        self.audio_filename = os.path.join(tempfile.gettempdir(), f"temp_audio_{uuid.uuid4().hex}.mp3")
-        self.moviepy_clip = None  # Guardar referencia
-
-        def reproducirAudio():
-            try:
-                # Guardar referencia global para poder cerrarla después
-                self.moviepy_clip = VideoFileClip(rutaVideo)
-                
-                if self.moviepy_clip.audio:
-                    self.moviepy_clip.audio.write_audiofile(self.audio_filename, logger=None)
-                    
-                    # Cerrar clip INMEDIATAMENTE después de extraer audio
-                    self.moviepy_clip.close()
-                    self.moviepy_clip = None
-                    
-                    # Ahora reproducir el audio del archivo temporal
-                    pygame.mixer.music.load(self.audio_filename)
-                    pygame.mixer.music.play()
-                    
-                    while pygame.mixer.music.get_busy():
-                        if self.detenerAudio.is_set():
-                            pygame.mixer.music.stop()
-                            break
-                        time.sleep(0.1)
-            except Exception as e:
-                print(f"⚠️ Error en audio: {e}")
+                    if not self.detenerAudio.is_set() and os.path.exists(self.archivoAudioTemp):
+                        pygame.mixer.music.load(self.archivoAudioTemp)
+                        pygame.mixer.music.set_volume(0.0 if self.videoSilenciado else 1.0)
+                        segundoActual = self.obtenerTiempoActualVideo()
+                        pygame.mixer.music.play(start=segundoActual)
+                        if self.videoPausado:
+                            pygame.mixer.music.pause()
+                        self.audioListo = True
+            except Exception as error:
+                print(f"Error en audio inline: {error}")
             finally:
-                # Asegurar que el clip esté cerrado
-                if self.moviepy_clip:
-                    try: 
-                        self.moviepy_clip.close()
-                        self.moviepy_clip = None
-                    except: 
+                if self.clipMoviePy:
+                    try:
+                        self.clipMoviePy.close()
+                        self.clipMoviePy = None
+                    except Exception:
                         pass
 
-        # VideoCapture para los frames
-        self.cap_video_actual = cv2.VideoCapture(rutaVideo)
-        cap = self.cap_video_actual
-        
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        speed = 0.8
-        if fps == 0: 
-            fps = 30
-        elif fps > 50: 
-            speed = 0.5
+        threading.Thread(target=hiloAudio, daemon=True).start()
 
-        def reproducir():
-            if not self.video_activo: 
-                return
-            if not cap or not cap.isOpened(): 
+        def actualizarFrame():
+            if not self.reproduciendoInline or not self.capVideoActual:
                 return
 
-            ret, frame = cap.read()
-            if not ret:
-                if self.var_autoclose.get():
-                    self.cerrarVideoCompletamente()
-                else:
-                    if cap:
-                        cap.release()
-                        self.cap_video_actual = None
+            if self.videoPausado:
+                self.idAfterReproduccion = self.ventana.after(40, actualizarFrame)
                 return
-            
-            try:
-                frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                frame = cv2.resize(frame, (w_pop, h_pop)) 
-                imagen = Image.fromarray(frame)
-                foto = ImageTk.PhotoImage(imagen)
-                if etiquetaVideo.winfo_exists():
-                    etiquetaVideo.config(image=foto)
-                    etiquetaVideo.image = foto
-            except: 
-                pass
 
-            delay = int(1000/fps * speed)
-            if delay < 1: 
-                delay = 1
-            
-            if self.video_activo and popupVideo.winfo_exists():
-                popupVideo.after(delay, reproducir)
-            
-        reproducir()
-        threading.Thread(target=reproducirAudio, daemon=True).start()
-        
-        popupVideo.protocol("WM_DELETE_WINDOW", self.cerrarVideoCompletamente)
+            tiempoActual = self.obtenerTiempoActualVideo()
+
+            # Reinicio de bucle sincronizado para video y audio
+            if tiempoActual >= self.duracionVideo:
+                self.saltarTiempoVideo(0.0)
+                tiempoActual = 0.0
+
+            frameObjetivo = int(tiempoActual * self.fpsVideo)
+
+            # Solo decodifica y dibuja si toca un fotograma nuevo
+            if frameObjetivo != self.ultimoFrameMostrado:
+                # Salta fotogramas si el equipo se atraso para mantener velocidad real
+                if frameObjetivo > self.ultimoFrameMostrado + 1:
+                    self.capVideoActual.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
+
+                exito, frame = self.capVideoActual.read()
+                if exito:
+                    self.ultimoFrameMostrado = frameObjetivo
+                    frameRedim = cv2.resize(frame, (anchoDestino, altoDestino), interpolation=cv2.INTER_LINEAR)
+                    frameRgb = cv2.cvtColor(frameRedim, cv2.COLOR_BGR2RGB)
+                    foto = ImageTk.PhotoImage(Image.fromarray(frameRgb))
+
+                    self.etiquetaElemento.config(image=foto, text="", compound="none")
+                    self.etiquetaElemento.image = foto
+
+            # Actualiza la barra y el reloj visual
+            if not self.arrastrandoBarra and self.barraProgresoVideo:
+                self.barraProgresoVideo.set(tiempoActual)
+            if self.lblTiempoVideo:
+                textoTiempo = f"{self.formatearTiempo(tiempoActual)} / {self.formatearTiempo(self.duracionVideo)}"
+                self.lblTiempoVideo.config(text=textoTiempo)
+
+            self.idAfterReproduccion = self.ventana.after(15, actualizarFrame)
+
+        actualizarFrame()
 
     def cerrarVideoCompletamente(self):
         """Cierra TODOS los recursos del video para liberar el archivo"""
@@ -1620,6 +1798,81 @@ class Clasificador:
                         time.sleep(0.3)
             
             threading.Thread(target=limpiar_audio, daemon=True).start()
+
+    def detenerReproduccionInline(self):
+        self.reproduciendoInline = False
+        self.videoPausado = False
+        self.arrastrandoBarra = False
+        self.audioListo = False
+        self.ultimoFrameMostrado = -1
+
+        if self.idAfterReproduccion:
+            try:
+                self.ventana.after_cancel(self.idAfterReproduccion)
+            except Exception:
+                pass
+            self.idAfterReproduccion = None
+
+        if self.frameControlesVideo:
+            try:
+                self.frameControlesVideo.destroy()
+            except Exception:
+                pass
+            self.frameControlesVideo = None
+
+        self.framesAnimacion.clear()
+        self.duracionesAnimacion.clear()
+
+        self.detenerAudio.set()
+        try:
+            pygame.mixer.music.stop()
+            pygame.mixer.music.unload()
+        except Exception:
+            pass
+
+        if self.capVideoActual:
+            try:
+                self.capVideoActual.release()
+            except Exception:
+                pass
+            self.capVideoActual = None
+
+        if self.clipMoviePy:
+            try:
+                self.clipMoviePy.close()
+            except Exception:
+                pass
+            self.clipMoviePy = None
+
+        if self.archivoAudioTemp:
+            rutaAudio = self.archivoAudioTemp
+            self.archivoAudioTemp = None
+
+            def limpiarAudio():
+                for _ in range(10):
+                    try:
+                        if os.path.exists(rutaAudio):
+                            os.remove(rutaAudio)
+                        break
+                    except Exception:
+                        time.sleep(0.2)
+
+            threading.Thread(target=limpiarAudio, daemon=True).start()
+
+    def reproducirAnimacionInline(self, indiceFrame):
+        if not self.reproduciendoInline or not self.framesAnimacion:
+            return
+
+        fotoActual = self.framesAnimacion[indiceFrame]
+        self.etiquetaElemento.config(image=fotoActual, text="", compound="none")
+        self.etiquetaElemento.image = fotoActual
+
+        siguienteIndice = (indiceFrame + 1) % len(self.framesAnimacion)
+        esperaMs = self.duracionesAnimacion[indiceFrame]
+        self.idAfterReproduccion = self.ventana.after(
+            esperaMs,
+            lambda: self.reproducirAnimacionInline(siguienteIndice)
+        )
         
     def limpiar_archivos_temp_antiguos(self):
         """Limpia archivos temporales de ejecuciones anteriores"""
@@ -1699,8 +1952,8 @@ class Clasificador:
         except Exception as e:
             print(f"⚠️ Error en limpieza final: {e}")
             
-    def cerrar_aplicacion(self):
-        """Limpia recursos y cierra la aplicación"""
+    def cerrarAplicacion(self):
+        """Limpia, recursos y cierra la aplicación"""
         try:
             # Detener video si está activo
             if hasattr(self, 'video_activo'):
@@ -1708,6 +1961,8 @@ class Clasificador:
             
             # Limpiar todos los archivos temporales
             self.limpiar_todos_los_temp()
+
+            self.detenerReproduccionInline()
             
             # Cerrar pygame si está activo
             try: pygame.mixer.quit()
