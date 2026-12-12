@@ -11,7 +11,7 @@ import cv2
 import threading
 import pygame
 from moviepy import VideoFileClip
-from LogicaRenombramiento import RenamerTool
+from LogicaRenombramiento import Renombramiento
 from LogicaFacial import FaceBrain
 from EditorImagen import EditorImagen
 
@@ -53,7 +53,7 @@ class Clasificador:
         try: pygame.mixer.init()
         except: print("No se pudo iniciar el audio")
         
-        self.renamer = RenamerTool(log_callback=print)
+        self.renamer = Renombramiento(llamadaLog=print)
         self.ia = None
         self.sugerenciaIA = StringVar(value="IA Inactiva")
         self.estado_carga_texto = StringVar(value="Esperando configuración...")
