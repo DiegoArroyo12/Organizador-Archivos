@@ -12,7 +12,7 @@ import threading
 import pygame
 from moviepy import VideoFileClip
 from LogicaRenombramiento import Renombramiento
-from LogicaFacial import FaceBrain
+from LogicaFacial import Rostros
 from EditorImagen import EditorImagen
 
 try:
@@ -519,19 +519,38 @@ class Clasificador:
         posicionY = self.ventana.winfo_screenheight() // 2 - altoPop // 2
         popup.geometry(f"+{posicionX}+{posicionY}")
 
-        # --- Botón para reentrenar la memoria de esta carpeta ---
         def dispararReentrenamiento():
-            if not self.ia: return
+            if not self.ia:
+                return
 
-            # Cambiamos el texto para dar retroalimentación visual
+            rutasSeleccionadas = filedialog.askopenfilenames(
+                parent=popup,
+                initialdir=rutaCarpeta,
+                title=f"Selecciona hasta 5 imagenes de {nombreCarpeta}",
+                filetypes=[("Imagenes", "*.jpg *.jpeg *.png *.webp")]
+            )
+
+            if not rutasSeleccionadas:
+                return
+
+            if len(rutasSeleccionadas) > 5:
+                messagebox.showwarning(
+                    "Limite excedido",
+                    "Solo se tomaran las primeras 5 imagenes seleccionadas.",
+                    parent=popup
+                )
+                rutasSeleccionadas = rutasSeleccionadas[:5]
+
             btnReentrenar.config(text="Reentrenando...", state="disabled", bg="#faa61a")
             self.ventana.update_idletasks()
 
-            # Ejecutamos en segundo plano para no congelar la UI
             def hiloTrabajo():
-                self.ia.reentrenarCarpeta(nombreCarpeta)
+                totalCargadas = self.ia.reentrenarCarpeta(nombreCarpeta, rutasSeleccionadas)
                 self.ventana.after(0, lambda: [
-                    messagebox.showinfo("Éxito", f"Memoria de {nombreCarpeta} actualizada."),
+                    messagebox.showinfo(
+                        "Exito",
+                        f"Memoria de {nombreCarpeta} actualizada con {totalCargadas} rostro(s) valido(s)."
+                    ),
                     popup.destroy()
                 ])
 
@@ -539,7 +558,7 @@ class Clasificador:
 
         btnReentrenar = Button(
             popup,
-            text="Reentrenar IA con esta carpeta",
+            text="Seleccionar 5 imagenes y Reentrenar IA",
             command=dispararReentrenamiento,
             bg="#5865F2", fg="white", font=("Segoe UI", 9, "bold"),
             bd=0, padx=10, pady=5, cursor=self.cursor
@@ -562,7 +581,7 @@ class Clasificador:
                 except Exception as error:
                     print(f"Error borrando cache {error}")
 
-            self.ia.knownEmbeddings.clear()
+            self.ia.listaConocidos.clear()
             self.estado_carga_texto.set("Recalculando Motor IA")
             self.ia.cargarReferenciasAsync()
 
@@ -646,7 +665,7 @@ class Clasificador:
         if not self.carpetaDestino: return
         self.barra_carga['value'] = 0
         self.estado_carga_texto.set("Iniciando Motor IA...")
-        self.ia = FaceBrain(self.carpetaDestino, callbackLog=print, callbackProgreso=self.actualizar_barra_ia)
+        self.ia = Rostros(self.carpetaDestino, llamadaLog = print, progreso = self.actualizar_barra_ia)
         self.ia.cargarReferenciasAsync()
         self.carpetasDestino = {f: os.path.join(self.carpetaDestino, f) for f in os.listdir(self.carpetaDestino) if os.path.isdir(os.path.join(self.carpetaDestino, f))}
         self.actualizarBotones()

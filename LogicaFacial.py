@@ -7,99 +7,62 @@ import cv2
 import numpy as np
 from deepface import DeepFace
 
-# noinspection PyBroadException
-class FaceBrain:
-    def __init__(self, directorioSalida, callbackLog=None, callbackProgreso=None):
+EXTENSIONES_IMAGEN = ('.jpg', '.png', '.jpeg', '.webp')
+EXTENSIONES_VIDEO = ('.mp4', '.avi', '.mov', '.mkv')
+
+
+def calcularDistanciaCoseno(origen, prueba):
+    normaOrigen = np.linalg.norm(origen)
+    normaPrueba = np.linalg.norm(prueba)
+    if normaOrigen == 0 or normaPrueba == 0:
+        return 1.0
+    return 1.0 - (np.dot(origen, prueba) / (normaOrigen * normaPrueba))
+
+
+class Rostros:
+    def __init__(self, directorioSalida, llamadaLog = None, progreso = None):
         self.directorioSalida = directorioSalida
-        self.knownEmbeddings = {}
-        self.callbackLog = callbackLog
-        self.callbackProgreso = callbackProgreso
+        self.listaConocidos = {}
+        self.llamadaLog = llamadaLog
+        self.progreso = progreso
         self.estaCargando = False
         self.nombreModelo = "ArcFace"
-        self.backendDetector = "retinaface"
+        self.detector = "retinaface"
         self.umbral = 0.65
         self.umbralConfianza = 0.85
+        self.limiteReferencias = 5
         self.archivoCache = os.path.join(self.directorioSalida, "embeddingsCache.pkl")
 
     def log(self, mensaje):
-        if self.callbackLog:
-            try:
-                self.callbackLog(mensaje)
-            except:
-                print(mensaje)
-        else:
-            print(mensaje)
+        if self.llamadaLog:
+            try: self.llamadaLog(mensaje)
+            except Exception as e: print(e)
+        else: print(mensaje)
 
     def cargarReferenciasAsync(self):
-        hilo = threading.Thread(target=self._procesarCargaOptimizada)
-        hilo.daemon = True
+        hilo = threading.Thread(target = self.procesarCargaOptimizada, daemon = True)
         hilo.start()
 
-    def esRostroVisible(self, rutaImagen):
-        """Verifica que exista un rostro claro en la imagen con alta confianza"""
+    def extraerEmbedding(self, rutaImagen, validarConfianza = True):
+        """Obtiene el embedding y valída confianza en una sola llamada."""
         try:
-            rostros = DeepFace.extract_faces(
-                img_path=rutaImagen,
-                detector_backend=self.backendDetector,
-                enforce_detection=True
+            representaciones = DeepFace.represent(
+                img_path = rutaImagen,
+                model_name = self.nombreModelo,
+                enforce_detection = True,
+                detector_backend = self.detector
             )
+            if not representaciones: return None
 
-            if rostros and len(rostros) > 0:
-                confianza = rostros[0].get('confidence', 0)
-                if confianza >= self.umbralConfianza:
-                    return True
-        except Exception:
-            pass
+            resultado = representaciones[0]
+            confianza = resultado.get("face_confidence", 1.0)
+            if validarConfianza and confianza < self.umbralConfianza:
+                return None
 
-        return False
-
-    @staticmethod
-    def esRostroValido(rutaImagen):
-        """Verifica que exista un rostro claro en la imagen."""
-        try:
-            rostros = DeepFace.extract_faces(
-                img_path=rutaImagen,
-                detector_backend='opencv',
-                enforce_detection=True
-            )
-            return len(rostros) > 0
-        except Exception:
-            return False
-
-    def reentrenarCarpeta(self, nombrePersona):
-        """Purga las referencias de una persona y vuelve a escanear su directorio."""
-        if nombrePersona in self.knownEmbeddings:
-            del self.knownEmbeddings[nombrePersona]
-
-        self.knownEmbeddings[nombrePersona] = []
-        directorioPersona = os.path.join(self.directorioSalida, nombrePersona)
-
-        if not os.path.exists(directorioPersona):
-            return
-
-        archivosValidos = [f for f in os.listdir(directorioPersona) if not f.startswith('.') and not f.startswith('._')]
-        imagenesCargadas = 0
-
-        for nombreArchivo in archivosValidos:
-            if imagenesCargadas >= 5:  # Tu límite definido
-                break
-
-            rutaImagen = os.path.join(directorioPersona, nombreArchivo)
-
-            if self.esRostroValido(rutaImagen):
-                try:
-                    representacion = DeepFace.represent(
-                        img_path=rutaImagen,
-                        model_name=self.nombreModelo,
-                        enforce_detection=True,
-                        detector_backend=self.backendDetector
-                    )
-                    self.knownEmbeddings[nombrePersona].append(representacion[0]["embedding"])
-                    imagenesCargadas += 1
-                except Exception:
-                    pass
-
-        self._guardarCache()
+            return resultado["embedding"]
+        except Exception as e:
+            print(f"Error en extraerEmbedding: {e}")
+            return None
 
     def extraerFotogramasVideo(self, rutaVideo):
         rutasTemporales = []
@@ -116,23 +79,21 @@ class FaceBrain:
             for punto in puntosExtraccion:
                 captura.set(cv2.CAP_PROP_POS_FRAMES, punto)
                 exito, fotograma = captura.read()
-
                 if exito:
                     rutaTemporal = os.path.join(tempfile.gettempdir(), f"temp_{uuid.uuid4().hex}.jpg")
                     cv2.imwrite(rutaTemporal, fotograma)
                     rutasTemporales.append(rutaTemporal)
 
             captura.release()
-        except Exception as error:
-            self.log(f"Error procesando video {error}")
+        except Exception as e:
+            self.log(f"Error procesando video: {e}")
 
         return rutasTemporales
 
-    def _procesarCargaOptimizada(self):
+    def procesarCargaOptimizada(self):
         self.estaCargando = True
 
-        if self.callbackProgreso:
-            self.callbackProgreso(-1, 100, "Iniciando Motor")
+        if self.progreso: self.progreso(-1, 100, "Iniciando Motor")
 
         if not os.path.exists(self.directorioSalida):
             self.log("Carpeta destino no existe")
@@ -142,38 +103,43 @@ class FaceBrain:
         if os.path.exists(self.archivoCache):
             try:
                 with open(self.archivoCache, "rb") as archivo:
-                    self.knownEmbeddings = pickle.load(archivo)
+                    self.listaConocidos = pickle.load(archivo)
 
                 self.log("Cache de memoria cargada")
-                if self.callbackProgreso:
-                    self.callbackProgreso(100, 100, "Inteligencia Activa")
+                if self.progreso:
+                    self.progreso(100, 100, "Inteligencia Activa")
 
                 self.estaCargando = False
                 return
-            except Exception as error:
-                self.log(f"Error leyendo cache recalculando {error}")
+            except Exception as e:
+                self.log(f"Error leyendo cache, recalculando: {e}")
 
-        self.log(f"Iniciando motor {self.backendDetector}")
+        self.log(f"Iniciando motor {self.detector}")
 
-        personas = [p for p in os.listdir(self.directorioSalida) if
-                    os.path.isdir(os.path.join(self.directorioSalida, p))]
+        personas = [
+            p for p in os.listdir(self.directorioSalida)
+            if os.path.isdir(os.path.join(self.directorioSalida, p))
+        ]
         totalPersonas = len(personas)
 
         for i, nombrePersona in enumerate(personas):
-            if self.callbackProgreso:
-                self.callbackProgreso(i, totalPersonas, f"Aprendiendo {nombrePersona}")
+            if self.progreso:
+                self.progreso(i, totalPersonas, f"Aprendiendo {nombrePersona}")
 
             directorioPersona = os.path.join(self.directorioSalida, nombrePersona)
-            self.knownEmbeddings[nombrePersona] = []
-
+            self.listaConocidos[nombrePersona] = []
             imagenesCargadas = 0
+
             for nombreArchivo in os.listdir(directorioPersona):
+                if imagenesCargadas >= self.limiteReferencias:
+                    break
                 if nombreArchivo.startswith('.') or nombreArchivo.startswith('._'):
                     continue
 
                 rutaArchivo = os.path.join(directorioPersona, nombreArchivo)
-                esImagen = nombreArchivo.lower().endswith(('.jpg', '.png', '.jpeg', '.webp'))
-                esVideo = nombreArchivo.lower().endswith(('.mp4', '.avi', '.mov', '.mkv'))
+                nombreMinuscula = nombreArchivo.lower()
+                esImagen = nombreMinuscula.endswith(EXTENSIONES_IMAGEN)
+                esVideo = nombreMinuscula.endswith(EXTENSIONES_VIDEO)
 
                 if not (esImagen or esVideo):
                     continue
@@ -181,82 +147,90 @@ class FaceBrain:
                 rutasAProcesar = [rutaArchivo] if esImagen else self.extraerFotogramasVideo(rutaArchivo)
 
                 for ruta in rutasAProcesar:
-                    if imagenesCargadas >= 5:
+                    if imagenesCargadas >= self.limiteReferencias:
                         break
 
-                    if self.esRostroVisible(ruta):
-                        try:
-                            representacion = DeepFace.represent(
-                                img_path=ruta,
-                                model_name=self.nombreModelo,
-                                enforce_detection=True,
-                                detector_backend=self.backendDetector
-                            )
-                            embedding = representacion[0]["embedding"]
-                            self.knownEmbeddings[nombrePersona].append(embedding)
-                            imagenesCargadas += 1
-                        except Exception:
-                            pass
+                    embedding = self.extraerEmbedding(ruta, validarConfianza = True)
+                    if embedding is not None:
+                        self.listaConocidos[nombrePersona].append(embedding)
+                        imagenesCargadas += 1
 
                 if esVideo:
                     for rutaTemp in rutasAProcesar:
                         if os.path.exists(rutaTemp):
                             try:
                                 os.remove(rutaTemp)
-                            except Exception:
+                            except Exception as e:
+                                print(f"Error eliminando ruta {rutaTemp} en procesarCargaOptimizada: {e}")
                                 pass
-
-                if imagenesCargadas >= 5:
-                    break
 
             if imagenesCargadas > 0:
                 self.log(f"Aprendido {nombrePersona}")
 
-        self._guardarCache()
-
+        self.guardarCache()
         self.estaCargando = False
-        self.log(f"Carga Finalizada")
+        self.log("Carga Finalizada")
 
-        if self.callbackProgreso:
-            self.callbackProgreso(totalPersonas, totalPersonas, "Inteligencia Activa")
+        if self.progreso:
+            self.progreso(totalPersonas, totalPersonas, "Inteligencia Activa")
 
-    def _guardarCache(self):
-        """Actualiza el archivo físico de caché de forma segura"""
+    def reentrenarCarpeta(self, nombrePersona, rutasSeleccionadas = None):
+        """Reentrena usando rutas elegidas manualmente o escaneando la carpeta."""
+        self.log(f"Reevaluando referencias para {nombrePersona}")
+        self.listaConocidos[nombrePersona] = []
+
+        if rutasSeleccionadas:
+            rutasAProcesar = list(rutasSeleccionadas)[:self.limiteReferencias]
+            validarConfianza = False
+        else:
+            directorioPersona = os.path.join(self.directorioSalida, nombrePersona)
+            if not os.path.exists(directorioPersona):
+                return 0
+            rutasAProcesar = [
+                os.path.join(directorioPersona, f)
+                for f in os.listdir(directorioPersona)
+                if f.lower().endswith(EXTENSIONES_IMAGEN) and not f.startswith('.') and not f.startswith('._')
+            ]
+            validarConfianza = True
+
+        imagenesCargadas = 0
+        for rutaImagen in rutasAProcesar:
+            if imagenesCargadas >= self.limiteReferencias:
+                break
+
+            embedding = self.extraerEmbedding(rutaImagen, validarConfianza = validarConfianza)
+            if embedding is not None:
+                self.listaConocidos[nombrePersona].append(embedding)
+                imagenesCargadas += 1
+
+        self.guardarCache()
+        self.log(f"Persona {nombrePersona} reentrenada con {imagenesCargadas} imágenes")
+        return imagenesCargadas
+
+    def guardarCache(self):
         try:
             with open(self.archivoCache, "wb") as archivo:
-                pickle.dump(self.knownEmbeddings, archivo)
+                pickle.dump(self.listaConocidos, archivo)
             self.log("Memoria actualizada en cache")
         except Exception as error:
-            self.log(f"Error al guardar cache {error}")
-
-    @staticmethod
-    def calcularDistanciaCoseno(representacionOrigen, representacionPrueba):
-        a = np.matmul(np.transpose(representacionOrigen), representacionPrueba)
-        b = np.sum(np.multiply(representacionOrigen, representacionOrigen))
-        c = np.sum(np.multiply(representacionPrueba, representacionPrueba))
-        return 1 - (a / (np.sqrt(b) * np.sqrt(c)))
+            self.log(f"Error al guardar cache: {error}")
 
     def sugerirPersona(self, rutaImagen):
-        if self.estaCargando: return "Cargando Motor"
-        if not self.knownEmbeddings: return "Sin Referencias"
+        if self.estaCargando:
+            return "Cargando Motor"
+        if not self.listaConocidos:
+            return "Sin Referencias"
 
-        try:
-            objetivo = DeepFace.represent(
-                img_path=rutaImagen,
-                model_name=self.nombreModelo,
-                enforce_detection=True,
-                detector_backend=self.backendDetector
-            )
-            embeddingObjetivo = objetivo[0]["embedding"]
-        except:
+        embeddingObjetivo = self.extraerEmbedding(rutaImagen, validarConfianza = False)
+        if embeddingObjetivo is None:
             return "Rostro no visible"
 
         mejorCoincidencia = None
         distanciaMinima = float('inf')
 
-        for nombre, listaEmbeddings in self.knownEmbeddings.items():
+        for nombre, listaEmbeddings in self.listaConocidos.items():
             for embeddingReferencia in listaEmbeddings:
-                distancia = self.calcularDistanciaCoseno(embeddingObjetivo, embeddingReferencia)
+                distancia = calcularDistanciaCoseno(embeddingObjetivo, embeddingReferencia)
                 if distancia < distanciaMinima:
                     distanciaMinima = distancia
                     mejorCoincidencia = nombre
@@ -268,61 +242,17 @@ class FaceBrain:
         return "Desconocido"
 
     def agregarImagenReferencia(self, nombrePersona, rutaImagen):
-        """Calcula el embedding de la nueva imagen si cumple con la calidad y lo agrega a la memoria"""
-        if nombrePersona not in self.knownEmbeddings:
-            self.knownEmbeddings[nombrePersona] = []
+        if nombrePersona not in self.listaConocidos:
+            self.listaConocidos[nombrePersona] = []
 
-        if len(self.knownEmbeddings[nombrePersona]) >= 5:
+        if len(self.listaConocidos[nombrePersona]) >= self.limiteReferencias:
             return
 
-        if not self.esRostroVisible(rutaImagen):
-            self.log(f"Imagen ignorada por baja calidad {rutaImagen}")
+        embedding = self.extraerEmbedding(rutaImagen, validarConfianza = True)
+        if embedding is None:
+            self.log(f"Imagen ignorada por baja calidad: {rutaImagen}")
             return
 
-        try:
-            representacion = DeepFace.represent(
-                img_path=rutaImagen,
-                model_name=self.nombreModelo,
-                enforce_detection=True,
-                detector_backend=self.backendDetector
-            )
-
-            if representacion and len(representacion) > 0:
-                nuevoEmbedding = representacion[0]["embedding"]
-                self.knownEmbeddings[nombrePersona].append(nuevoEmbedding)
-                self.log(f"Nuevo rostro aprendido para {nombrePersona}")
-                self._guardarCache()
-
-        except Exception as error:
-            self.log(f"Error al intentar aprender rostro {error}")
-
-    def reentrenarPersona(self, nombrePersona, rutaCarpeta):
-        """Borra la memoria de una persona y recalcula sus referencias con filtro de calidad"""
-        self.log(f"Reevaluando referencias para {nombrePersona}")
-
-        self.knownEmbeddings[nombrePersona] = []
-
-        archivos = [f for f in os.listdir(rutaCarpeta) if f.lower().endswith(('.jpg', '.png', '.jpeg', '.webp')) and not f.startswith('._')]
-        imagenesCargadas = 0
-
-        for nombreImagen in archivos:
-            if imagenesCargadas >= 5:
-                break
-
-            rutaImagen = os.path.join(rutaCarpeta, nombreImagen)
-
-            if self.esRostroVisible(rutaImagen):
-                try:
-                    representacion = DeepFace.represent(
-                        img_path=rutaImagen,
-                        model_name=self.nombreModelo,
-                        enforce_detection=True,
-                        detector_backend=self.backendDetector
-                    )
-                    if representacion and len(representacion) > 0:
-                        self.knownEmbeddings[nombrePersona].append(representacion[0]["embedding"])
-                        imagenesCargadas += 1
-                except Exception: pass
-
-        self.log(f"Persona reentrenada con imágenes validas")
-        self._guardarCache()
+        self.listaConocidos[nombrePersona].append(embedding)
+        self.log(f"Nuevo rostro aprendido para {nombrePersona}")
+        self.guardarCache()
