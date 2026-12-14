@@ -13,7 +13,7 @@ import pygame
 from moviepy import VideoFileClip
 from LogicaRenombramiento import Renombramiento
 from LogicaFacial import Rostros
-from EditorImagen import EditorImagen
+from EditorImagen import EditorImagen, colorTexto
 
 try:
     from pillow_heif import register_heif_opener
@@ -55,8 +55,7 @@ class Clasificador:
         self.ia = None
         self.sugerenciaIA = StringVar(value="IA Inactiva")
         self.estado_carga_texto = StringVar(value="Esperando configuración...")
-        
-        self.var_autoclose = BooleanVar(value=True)
+
         self.current_job_id = 0
         
         self.popup_video_actual = None
@@ -132,11 +131,6 @@ class Clasificador:
         
         self.crearBotonModerno(self.panel_izquierdo, "Origen", self.seleccionarCarpeta, COLOR_ACCENT, rutaImagen="iconos/carpetaIcono.png")
         self.crearBotonModerno(self.panel_izquierdo, "Destino (IA)", self.carpetaPrincipalDestino, COLOR_ACCENT, rutaImagen="iconos/carpetaIcono.png")
-        
-        self.check_autoclose = Checkbutton(self.panel_izquierdo, text="Auto-Cerrar Videos", variable=self.var_autoclose,
-                                           bg=COLOR_SIDEBAR, fg="white", selectcolor=COLOR_BG, activebackground=COLOR_SIDEBAR, activeforeground="white",
-                                           font=("Segoe UI", 9), bd=0, highlightthickness=0)
-        self.check_autoclose.pack(fill='x', padx=15, pady=(5, 10))
         
         Frame(self.panel_izquierdo, bg="#40444b", height=1).pack(fill='x', padx=15, pady=15)
         
@@ -474,99 +468,149 @@ class Clasificador:
         self.canvas.config(scrollregion=self.canvas.bbox('all'))
 
     def mostrarVistaPrevia(self, nombreCarpeta):
-        """Abre un popup ultrarápido mostrando hasta 5 imágenes de la carpeta."""
         rutaCarpeta = self.carpetasDestino[nombreCarpeta]
 
-        archivosImagen = [os.path.join(rutaCarpeta, f) for f in os.listdir(rutaCarpeta)
-                          if f.lower().endswith(self.imagenValida) and not f.startswith("._")]
+        archivosImagen = [
+            os.path.join(rutaCarpeta, f) for f in os.listdir(rutaCarpeta)
+            if f.lower().endswith(self.imagenValida) and not f.startswith("._")
+        ]
 
         if not archivosImagen:
-            messagebox.showinfo("Vista Previa", f"La carpeta '{nombreCarpeta}' no tiene imagenes aun.")
+            messagebox.showinfo("Vista Previa", f"La carpeta '{nombreCarpeta}' no tiene imágenes aún.")
             return
 
-        popup = Toplevel(self.ventana)
-        popup.title(f"Referencias de {nombreCarpeta}")
-        popup.configure(bg=COLOR_BG)
-        popup.resizable(False, False)
-        popup.bind('<Escape>', lambda e: popup.destroy())
+        # Toma las referencias guardadas en caché y completa hasta 5 con la carpeta
+        rutasActuales = []
+        if self.ia and hasattr(self.ia, "obtenerRutasReferencias"):
+            rutasActuales = list(self.ia.obtenerRutasReferencias(nombreCarpeta))[:5]
 
-        Label(popup, text=f"Primeras imagenes en {nombreCarpeta}",
-              bg=COLOR_BG, fg="white", font=FONT_BOLD).pack(pady=10)
+        for ruta in archivosImagen:
+            if len(rutasActuales) >= 5:
+                break
+            if ruta not in rutasActuales:
+                rutasActuales.append(ruta)
 
-        galeriaFrame = Frame(popup, bg=COLOR_BG)
-        galeriaFrame.pack(pady=10, padx=10)
+        vistaPrevia = Toplevel(self.ventana)
+        vistaPrevia.title(f"Referencias de {nombreCarpeta}")
+        vistaPrevia.configure(bg = COLOR_BG)
+        vistaPrevia.transient(self.ventana)  # Ventana sobre la ventana padre
+        vistaPrevia.grab_set()  # Bloquea la interacción con la ventana padre
+        vistaPrevia.focus_force()  # Fuerza el foco del teclado a la ventana
+        vistaPrevia.resizable(False, False)
+        vistaPrevia.bind('<Escape>', lambda e: vistaPrevia.destroy())
 
-        popup.listaFotos = []
+        Label(
+            vistaPrevia,
+            text = f"Referencias activas de {nombreCarpeta}",
+            bg = COLOR_BG,
+            fg = "white",
+            font = ("Segoe UI", 15, "bold")
+        ).pack(pady = (12, 6), padx = 15)
 
-        # Bucle de carga y escalado optimizado
-        for imgPath in archivosImagen[:5]:
-            try:
-                imgOpen = Image.open(imgPath)
-                if imgOpen.mode != 'RGB':
-                    imgOpen = imgOpen.convert('RGB')
+        galeriaFrame = Frame(vistaPrevia, bg = COLOR_BG)
+        galeriaFrame.pack(pady = 10, padx = 10)
 
-                imgOpen.thumbnail((250, 250), Image.Resampling.LANCZOS)
-                fotoTk = ImageTk.PhotoImage(imgOpen)
-                popup.listaFotos.append(fotoTk)
+        vistaPrevia.listaFotos = [None] * len(rutasActuales)
+        etiquetasImagen = []
 
-                lblImg = Label(galeriaFrame, image=fotoTk, bg="#000000", bd=2)
-                lblImg.pack(side='left', padx=5)
-            except Exception as e:
-                print(f"Error cargando miniatura: {e}")
+        def cargarMiniatura(ruta):
+            with Image.open(ruta) as imgOpen:
+                imgRgb = imgOpen.convert('RGB') if imgOpen.mode != 'RGB' else imgOpen.copy()
+                imgRgb.thumbnail((220, 220), Image.Resampling.LANCZOS)
+                return ImageTk.PhotoImage(imgRgb)
 
-        # Logica de centrado dinamico
-        popup.update_idletasks()
-        anchoPop = popup.winfo_width()
-        altoPop = popup.winfo_height()
-        posicionX = self.ventana.winfo_screenwidth() // 2 - anchoPop // 2
-        posicionY = self.ventana.winfo_screenheight() // 2 - altoPop // 2
-        popup.geometry(f"+{posicionX}+{posicionY}")
-
-        def dispararReentrenamiento():
-            if not self.ia:
-                return
-
-            rutasSeleccionadas = filedialog.askopenfilenames(
-                parent=popup,
-                initialdir=rutaCarpeta,
-                title=f"Selecciona hasta 5 imagenes de {nombreCarpeta}",
-                filetypes=[("Imagenes", "*.jpg *.jpeg *.png *.webp")]
+        def cambiarImagen(indice):
+            nuevaRuta = filedialog.askopenfilename(
+                parent = vistaPrevia,
+                initialdir = rutaCarpeta,
+                title = f"Seleccionar nueva imagen para posición {indice + 1}",
+                filetypes = [("Imágenes", "*.jpg *.jpeg *.png *.webp")]
             )
-
-            if not rutasSeleccionadas:
+            if not nuevaRuta:
                 return
 
-            if len(rutasSeleccionadas) > 5:
-                messagebox.showwarning(
-                    "Limite excedido",
-                    "Solo se tomaran las primeras 5 imagenes seleccionadas.",
-                    parent=popup
-                )
-                rutasSeleccionadas = rutasSeleccionadas[:5]
+            try:
+                fotoNueva = cargarMiniatura(nuevaRuta)
+                rutasActuales[indice] = nuevaRuta
+                vistaPrevia.listaFotos[indice] = fotoNueva
+                etiquetasImagen[indice].config(image = fotoNueva, text = "")
+                btnGuardar.config(bg = COLOR_SUCCESS, text="Guardar Cambios y Reentrenar IA")
+            except Exception as e:
+                print(f"Error - No se pudo cargar la nueva imagen de referencia: {e}")
+                messagebox.showerror("Error", f"No se pudo cargar la imagen", parent = vistaPrevia)
 
-            btnReentrenar.config(text="Reentrenando...", state="disabled", bg="#faa61a")
+        # Crea una tarjeta con miniatura y boton por cada una de las 5 imágenes
+        for i, imgPath in enumerate(rutasActuales):
+            tarjeta = Frame(galeriaFrame, bg = "#2f3136", padx = 6, pady = 6)
+            tarjeta.pack(side='left', padx=6, fill='y')
+
+            lblImg = Label(tarjeta, bg="#000000", width=220, height=220)
+            try:
+                fotoTk = cargarMiniatura(imgPath)
+                vistaPrevia.listaFotos[i] = fotoTk
+                lblImg.config(image=fotoTk, width=0, height=0)
+            except Exception as error:
+                lblImg.config(text=f"Error:\n{error}", fg="#ed4245", width=25, height=12)
+
+            lblImg.pack(pady=(0, 6))
+            etiquetasImagen.append(lblImg)
+
+            Button(
+                tarjeta,
+                text="Cambiar",
+                command=lambda idx=i: cambiarImagen(idx),
+                bg="#4f545c",
+                fg="white",
+                font=("Segoe UI", 9, "bold"),
+                bd=0,
+                padx=10,
+                pady=4,
+                cursor=self.cursor
+            ).pack(fill='x')
+
+        def guardarYReentrenar():
+            if not self.ia:
+                messagebox.showwarning("Atención", "El motor de IA no esta activo.", parent=vistaPrevia)
+                return
+
+            btnGuardar.config(text="Reentrenando...", state="disabled", bg="#faa61a")
             self.ventana.update_idletasks()
 
             def hiloTrabajo():
-                totalCargadas = self.ia.reentrenarCarpeta(nombreCarpeta, rutasSeleccionadas)
+                totalCargadas = self.ia.reentrenarCarpeta(nombreCarpeta, rutasActuales)
                 self.ventana.after(0, lambda: [
                     messagebox.showinfo(
-                        "Exito",
+                        "Éxito",
                         f"Memoria de {nombreCarpeta} actualizada con {totalCargadas} rostro(s) valido(s)."
                     ),
-                    popup.destroy()
+                    vistaPrevia.destroy()
                 ])
 
             threading.Thread(target=hiloTrabajo, daemon=True).start()
 
-        btnReentrenar = Button(
-            popup,
-            text="Seleccionar 5 imagenes y Reentrenar IA",
-            command=dispararReentrenamiento,
-            bg="#5865F2", fg="white", font=("Segoe UI", 9, "bold"),
-            bd=0, padx=10, pady=5, cursor=self.cursor
+        marcoBoton = Frame(vistaPrevia, bg = COLOR_BG)
+        marcoBoton.pack(fill='x', pady = (6, 14))
+
+        btnGuardar = self.crearBotonModerno(
+            contenedorPadre = marcoBoton,
+            texto = "Cambiar Referencias",
+            comando = guardarYReentrenar,
+            colorFondo = "#5865F2",
+            rutaImagen = "iconos/cambio.png",
+            tamanoImagen = (16, 16),
+            relleno = (8, 8),
+            expandir = False
         )
-        btnReentrenar.pack(pady=(10, 5))
+        btnGuardar.pack_forget()
+        btnGuardar.pack(anchor="center", pady=5)
+
+        # Centrado dinámico al final para incluir todos los botones
+        vistaPrevia.update_idletasks()
+        anchoPop = vistaPrevia.winfo_width()
+        altoPop = vistaPrevia.winfo_height()
+        posicionX = self.ventana.winfo_screenwidth() // 2 - anchoPop // 2
+        posicionY = self.ventana.winfo_screenheight() // 2 - altoPop // 2
+        vistaPrevia.geometry(f"+{posicionX}+{posicionY}")
 
     def recalcularMemoriaIA(self):
         if not hasattr(self, 'ia') or not self.ia:

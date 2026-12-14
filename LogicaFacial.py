@@ -6,6 +6,7 @@ import uuid
 import cv2
 import numpy as np
 from deepface import DeepFace
+from Rutas import obtenerRutaCache
 
 EXTENSIONES_IMAGEN = ('.jpg', '.png', '.jpeg', '.webp')
 EXTENSIONES_VIDEO = ('.mp4', '.avi', '.mov', '.mkv')
@@ -23,6 +24,7 @@ class Rostros:
     def __init__(self, directorioSalida, llamadaLog = None, progreso = None):
         self.directorioSalida = directorioSalida
         self.listaConocidos = {}
+        self.rutasReferencias = {}
         self.llamadaLog = llamadaLog
         self.progreso = progreso
         self.estaCargando = False
@@ -31,7 +33,7 @@ class Rostros:
         self.umbral = 0.65
         self.umbralConfianza = 0.85
         self.limiteReferencias = 5
-        self.archivoCache = os.path.join(self.directorioSalida, "embeddingsCache.pkl")
+        self.archivoCache = obtenerRutaCache(self.directorioSalida)
 
     def log(self, mensaje):
         if self.llamadaLog:
@@ -103,7 +105,14 @@ class Rostros:
         if os.path.exists(self.archivoCache):
             try:
                 with open(self.archivoCache, "rb") as archivo:
-                    self.listaConocidos = pickle.load(archivo)
+                    datosCache = pickle.load(archivo)
+
+                if isinstance(datosCache, dict) and "embeddings" in datosCache:
+                    self.listaConocidos = datosCache.get("embeddings", {})
+                    self.rutasReferencias = datosCache.get("rutas", {})
+                else:
+                    self.listaConocidos = datosCache
+                    self.rutasReferencias = {}
 
                 self.log("Cache de memoria cargada")
                 if self.progreso:
@@ -128,6 +137,7 @@ class Rostros:
 
             directorioPersona = os.path.join(self.directorioSalida, nombrePersona)
             self.listaConocidos[nombrePersona] = []
+            self.rutasReferencias[nombrePersona] = []
             imagenesCargadas = 0
 
             for nombreArchivo in os.listdir(directorioPersona):
@@ -153,6 +163,8 @@ class Rostros:
                     embedding = self.extraerEmbedding(ruta, validarConfianza = True)
                     if embedding is not None:
                         self.listaConocidos[nombrePersona].append(embedding)
+                        if esImagen:
+                            self.rutasReferencias[nombrePersona].append(ruta)
                         imagenesCargadas += 1
 
                 if esVideo:
@@ -178,6 +190,7 @@ class Rostros:
         """Reentrena usando rutas elegidas manualmente o escaneando la carpeta."""
         self.log(f"Reevaluando referencias para {nombrePersona}")
         self.listaConocidos[nombrePersona] = []
+        self.rutasReferencias[nombrePersona] = []
 
         if rutasSeleccionadas:
             rutasAProcesar = list(rutasSeleccionadas)[:self.limiteReferencias]
@@ -201,6 +214,7 @@ class Rostros:
             embedding = self.extraerEmbedding(rutaImagen, validarConfianza = validarConfianza)
             if embedding is not None:
                 self.listaConocidos[nombrePersona].append(embedding)
+                self.rutasReferencias[nombrePersona].append(rutaImagen)
                 imagenesCargadas += 1
 
         self.guardarCache()
@@ -209,11 +223,19 @@ class Rostros:
 
     def guardarCache(self):
         try:
+            datosCache = {
+                "embeddings": self.listaConocidos,
+                "rutas": self.rutasReferencias
+            }
             with open(self.archivoCache, "wb") as archivo:
-                pickle.dump(self.listaConocidos, archivo)
+                pickle.dump(datosCache, archivo)
             self.log("Memoria actualizada en cache")
         except Exception as error:
             self.log(f"Error al guardar cache: {error}")
+
+    def obtenerRutasReferencias(self, nombrePersona):
+        rutas = self.rutasReferencias.get(nombrePersona, [])
+        return [ruta for ruta in rutas if os.path.exists(ruta)]
 
     def sugerirPersona(self, rutaImagen):
         if self.estaCargando:
