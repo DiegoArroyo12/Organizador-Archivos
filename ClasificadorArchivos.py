@@ -33,6 +33,7 @@ COLOR_TEXT_SEC = "#b9bbbe"
 FONT_MAIN = ("Segoe UI", 10)
 FONT_BOLD = ("Segoe UI", 11, "bold")
 
+sistema = platform.system()
 
 def cargarIcono(ruta, tamano=(16, 16)):
     if os.path.exists(ruta):
@@ -45,10 +46,7 @@ class Clasificador:
     def __init__(self):
         self.ventana = Tk()
         self.ventana.update_idletasks()
-        
-        ancho = self.ventana.winfo_screenwidth()
-        alto = self.ventana.winfo_screenheight()
-        self.cursor = 'hand2' if platform.system() != 'Darwin' else 'pointinghand'
+        self.cursor = 'hand2' if sistema != 'Darwin' else 'pointinghand'
         
         try: pygame.mixer.init()
         except: print("No se pudo iniciar el audio")
@@ -62,9 +60,14 @@ class Clasificador:
         self.current_job_id = 0
         
         self.popup_video_actual = None
-        
-        self.ventana.geometry(f'{ancho}x{alto}+{ancho // 2 - ancho // 2}+{alto // 2 - alto // 2}')
+
         self.ventana.resizable(True, True)
+        self.ventana.minsize(1000, 650)
+
+        if sistema == "Windows" or sistema == "Darwin":
+            self.ventana.state("zoomed")
+        else: self.ventana.attributes("-zoomed", True)
+
         self.ventana.configure(bg=COLOR_BG)
         self.ventana.title("Clasificador Inteligente de Archivos")
         
@@ -836,8 +839,7 @@ class Clasificador:
         # Quitamos los atajos temporalmente por seguridad
         self.ventana.unbind('<r>')
         self.ventana.unbind('<R>')
-        self.ventana.unbind('<p>')
-        self.ventana.unbind('<P>')
+        self.ventana.unbind('<space>')
         self.ventana.unbind('<m>')
         self.ventana.unbind('<M>')
 
@@ -845,8 +847,7 @@ class Clasificador:
         self.ventana.bind('<r>', atajoRecorte)
         self.ventana.bind('<R>', atajoRecorte)
         if ext in self.videoValido:
-            self.ventana.bind('<p>', atajoReproducir)
-            self.ventana.bind('<P>', atajoReproducir)
+            self.ventana.bind('<space>', atajoReproducir)
             self.ventana.bind('<m>', atajoSilencio)
             self.ventana.bind('<M>', atajoSilencio)
 
@@ -1066,96 +1067,96 @@ class Clasificador:
                 import traceback
                 traceback.print_exc()
         try:
-            EditorImagen(self.ventana, image_path, alTerminar, modo_video=False)
+            EditorImagen(self.ventana, image_path, alTerminar, modoVideo = False)
         except Exception as e:
             print(f"Error al abrir editor: {e}")
             import traceback
             traceback.print_exc()
             messagebox.showerror("Error", f"No se pudo abrir el editor:\n{e}")
 
-    def abrirEditorVideo(self, video_path):
-        """Abre el editor de videos con manejo de errores mejorado"""
-        
-        if not os.path.exists(video_path):
-            messagebox.showerror("Errro", f"El archivo no existe:\n{video_path}")
-            return
-        
-        try:
-            cap = cv2.VideoCapture(video_path)
-            ret, frame = cap.read()
-            cap.release()
-            
-            if not ret: 
-                messagebox.showerror("Error", 
-                    "No se pudo leer el video.\n\n"
-                    "Posibles causas:\n"
-                    "• Codec no compatible\n"
-                    "• Archivo corrupto\n"
-                    "• Archivo aún descargándose de iCloud")
-                return
-            
-            self.detenerReproduccionInline()
-            
-            temp_ref = f"temp_ref_{uuid.uuid4().hex}.jpg"
-            cv2.imwrite(temp_ref, frame)
-            self.registrar_archivo_temp(temp_ref)
-            
-        except Exception as error_inicial:
-            messagebox.showerror("Error", 
-                f"No se pudo procesar el video:\n{str(error_inicial)}\n\n"
-                "Si el archivo está en iCloud, espera a que termine de descargar.")
+    def abrirEditorVideo(self, rutaVideo):
+        self.detenerReproduccionInline()
+
+        if not os.path.exists(rutaVideo):
+            messagebox.showerror("Error", f"El archivo no existe:\n{rutaVideo}")
             return
 
-        def al_recibir_coords(coords):
-            self.eliminar_archivo_temp(temp_ref)
-            
-            if not coords: 
+        def alRecibirEdicion(datos):
+            if not datos:
+                self.mostrarContenido()
                 return
-            
-            x1, y1, x2, y2 = coords
-            
+
+            coords = datos.get("coords")
+            inicio = datos.get("inicio", 0.0)
+            fin = datos.get("fin", 0.0)
+            recortarTiempo = datos.get("recortarTiempo", False)
+
             def procesar():
                 popup = None
+                clip = None
+                clipEditado = None
                 try:
                     popup = Toplevel(self.ventana)
                     popup.title("Procesando Video...")
                     popup.geometry("350x120")
-                    popup.configure(bg=COLOR_BG)
-                    
-                    Label(popup, text="Recortando video, espera...", 
-                        font=("Arial", 10), bg=COLOR_BG, fg="white").pack(pady=20)
-                    
-                    dir_name = os.path.dirname(video_path)
-                    base_name = os.path.basename(video_path)
-                    temp_out = os.path.join(dir_name, f"temp_crop_{base_name}")
-                    
-                    clip = VideoFileClip(video_path)
-                    cropped_clip = clip.cropped(x1=x1, y1=y1, x2=x2, y2=y2)
-                    cropped_clip.write_videofile(temp_out, codec="libx264", 
-                                                audio_codec="aac", logger=None)
+                    popup.configure(bg = COLOR_BG)
+
+                    Label(
+                        popup,
+                        text = "Aplicando cambios al video, espera...",
+                        font = ("Arial", 10),
+                        bg = COLOR_BG,
+                        fg = "white"
+                    ).pack(pady = 35)
+
+                    carpeta = os.path.dirname(rutaVideo)
+                    nombreBase = os.path.basename(rutaVideo)
+                    rutaSalidaTemp = os.path.join(carpeta, f"temp_edit_{nombreBase}")
+
+                    clip = VideoFileClip(rutaVideo)
+                    clipEditado = clip
+
+                    if recortarTiempo:
+                        finSeguro = min(fin, clip.duration)
+                        clipEditado = clipEditado.subclipped(inicio, finSeguro)
+
+                    if coords:
+                        x1, y1, x2, y2 = coords
+                        clipEditado = clipEditado.cropped(x1 = x1, y1 = y1, x2 = x2, y2 = y2)
+
+                    clipEditado.write_videofile(
+                        rutaSalidaTemp,
+                        codec = "libx264",
+                        audio_codec = "aac",
+                        logger = None
+                    )
+
+                    if clipEditado is not clip:
+                        clipEditado.close()
                     clip.close()
-                    cropped_clip.close()
-                    
-                    time.sleep(0.5)
-                    shutil.move(temp_out, video_path)
-                    
-                    self.ventana.after(0, lambda: messagebox.showinfo(
-                        "Éxito", "Video Recortado Correctamente."
-                    ))
+
+                    time.sleep(0.4)
+                    shutil.move(rutaSalidaTemp, rutaVideo)
+
+                    self.ventana.after(0, lambda: messagebox.showinfo("Éxito", "Video editado correctamente."))
                     self.ventana.after(0, self.mostrarContenido)
-                    
-                except Exception as error_proceso:
-                    error_msg = str(error_proceso)
-                    self.ventana.after(0, lambda msg=error_msg: messagebox.showerror(
-                        "Error", f"Fallo al Procesar:\n{msg}"
-                    ))
+
+                except Exception as errorProceso:
+                    mensajeError = str(errorProceso)
+                    self.ventana.after(0, lambda msg = mensajeError: messagebox.showerror("Error", f"Fallo al procesar:\n{msg}"))
                 finally:
+                    for recurso in (clipEditado, clip):
+                        if recurso:
+                            try:
+                                recurso.close()
+                            except Exception:
+                                pass
                     if popup:
                         self.ventana.after(0, popup.destroy)
-            
-            threading.Thread(target=procesar, daemon=True).start()
 
-        EditorImagen(self.ventana, temp_ref, al_recibir_coords, modo_video=True)
+            threading.Thread(target = procesar, daemon = True).start()
+
+        EditorImagen(self.ventana, rutaVideo, alRecibirEdicion, modoVideo = True)
         
     def es_archivo_icloud_descargado(self, ruta):
         """Verifica si un archivo de iCloud está completamente descargado"""

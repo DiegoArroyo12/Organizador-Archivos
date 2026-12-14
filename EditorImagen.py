@@ -1,511 +1,876 @@
-import tkinter as tk
-from tkinter import Toplevel, Canvas, Button, messagebox, Frame, Label
-from PIL import Image, ImageTk
 import os
+import platform
+import time
+import traceback
+from tkinter import Toplevel, Canvas, Button, messagebox, Frame, Label
+import numpy as np
+from PIL import Image, ImageTk
+import cv2
+import tempfile
+import threading
+import uuid
+import pygame
+from moviepy import VideoFileClip
+
+# Desactivar mensajes de FFmpeg de OpenCV
+os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"
+os.environ["OPENCV_LOG_LEVEL"] = "OFF"
+
+# Colores
+fondo = "#1c1c1e"
+fondoOscuro = "#000000"
+fondoBoton = "#007aff"
+colorTexto = "#ffffff"
+colorTextoSec = "#8e8e93"
+colorMarcoControles = "#2c2c2e"
+bordeSeleccion = "#007aff"
+colorRecorteTiempo = "#ffcc00"
+areaFueraSeleccion = "gray50"
+
+sistema = platform.system()
+
+def formatearTiempo(segundos):
+    minutos = int(segundos // 60)
+    resto = segundos % 60
+    return f"{minutos:02d}:{resto:04.1f}"
+
+def cargarIcono(ruta, tamano = (16, 16)):
+    if os.path.exists(ruta):
+        imagen = Image.open(ruta).resize(tamano, Image.Resampling.LANCZOS)
+        return ImageTk.PhotoImage(imagen)
+    return None
 
 class EditorImagen:
-    def __init__(self, master, image_path, callback_guardado, modo_video=False):
-        """
-        Args:
-            master: Ventana padre
-            image_path: Ruta de la imagen a editar
-            callback_guardado: Función callback
-                - Si modo_video=True: callback(coords) donde coords=(x1, y1, x2, y2)
-                - Si modo_video=False: callback() después de sobrescribir la imagen
-            modo_video: True si se está editando un frame de video para obtener coordenadas
-        """
-        self.master = master
-        self.image_path = image_path
-        self.callback_guardado = callback_guardado
-        self.modo_video = modo_video
-        self.window = Toplevel(master)
-        self.window.title("Recortar Imagen" if not modo_video else "Recortar Video")
-        self.window.bind('<Escape>', lambda e: self.cancelar())
-        self.window.configure(bg="#1c1c1e")
+    def __init__(self, ventanaPadre, rutaArchivo, alGuardar, modoVideo = False):
+        self.lienzo = None
+        self.imagenLienzoId = None
+        self.etiquetaInfo = None
+        self.botonGuardar = None
+        self.cursor = 'hand2' if sistema != 'Darwin' else 'pointinghand'
 
-        # Maximizar ventana
-        w = master.winfo_screenwidth() - 100
-        h = master.winfo_screenheight() - 100
-        self.window.geometry(f"{w}x{h}+50+50")
-        self.window.transient(master)
+        self.ventanaPadre = ventanaPadre
+        self.rutaArchivo = rutaArchivo
+        self.alGuardar = alGuardar
+        self.modoVideo = modoVideo
 
-        # Manejar el cierre de ventana
-        self.window.protocol("WM_DELETE_WINDOW", self.cancelar)
+        # Variables exclusivas de video
+        self.capturaVideo = None
+        self.fpsVideo = 30.0
+        self.totalFrames = 0
+        self.duracionVideo = 0.0
+        self.tiempoInicio = 0.0
+        self.tiempoFin = 0.0
+        self.tiempoActual = 0.0
+        self.reproduciendo = False
+        self.idAfterVideo = None
+        self.tiempoInicioReloj = 0.0
+        self.tiempoBaseReloj = 0.0
 
-        # grab_set después de que la ventana esté completamente creada
-        self.window.update()
-        self.window.grab_set()
+        self.lienzoTiempo = None
+        self.anchoLineaTiempo = 700
+        self.altoLineaTiempo = 56
+        self.miniaturasTk = []
+        self.elementoArrastradoTiempo = None
+        self.btnReproducir = None
+        self.lblTiempo = None
+        self.frameActualIdx = 0
+        self.idsTiempo = {}
 
-        # Cargar imagen original
+        # Variables exclusivas de audio
+        self.audioListo = False
+        self.detenerAudio = threading.Event()
+        self.archivoAudioTemp = None
+        self.clipAudio = None
+
+        # Iconos
+        self.iconoPlay = cargarIcono("iconos/play.png", (24, 24))
+        self.iconoPausa = cargarIcono("iconos/pausa.png", (24, 24))
+
+        self.ventana = Toplevel(ventanaPadre)
+        self.ventana.title("Editar Video" if modoVideo else "Recortar Imagen")
+        self.ventana.configure(bg = fondo)
+        self.ventana.transient(ventanaPadre) # Ventana sobre la ventana padre
+        self.ventana.grab_set() # Bloquea la interacción con la ventana padre
+        self.ventana.focus_force() # Fuerza el foco del teclado a la ventana
+        self.ventana.protocol("WM_DELETE_WINDOW", self.cancelar)
+
+        anchoPadre = ventanaPadre.winfo_screenwidth()
+        altoPadre = ventanaPadre.winfo_screenheight()
+        anchoVentana = max(800, anchoPadre - 100)
+        altoVentana = max(600, altoPadre - 100)
+        posX = max(0, ventanaPadre.winfo_x() + (anchoPadre - anchoVentana) // 2)
+        posY = max(10, ventanaPadre.winfo_y() + 15)
+        self.ventana.geometry(f"{anchoVentana}x{altoVentana}+{posX}+{posY}")
+        self.ventana.update()
+
+        self.anchoLineaTiempo = min(400, anchoVentana - 280)
+
+        # Carga de imagen o video
+        self.imagenOriginal = None
+        self.formatoOriginal = "WEBP"
         try:
-            self.original_image = Image.open(image_path)
-            self.original_w, self.original_h = self.original_image.size
-        except Exception as e:
-            messagebox.showerror("Error", f"No se pudo cargar la imagen: {e}")
-            self.window.destroy()
+            if self.modoVideo:
+                self.capturaVideo = cv2.VideoCapture(rutaArchivo)
+                if not self.capturaVideo.isOpened(): raise RuntimeError("No se pudo abrir el archivo de video.")
+
+                self.fpsVideo = self.capturaVideo.get(cv2.CAP_PROP_FPS) or 30.0
+                self.totalFrames = int(self.capturaVideo.get(cv2.CAP_PROP_FRAME_COUNT))
+                self.duracionVideo = max(0.1, self.totalFrames / self.fpsVideo)
+                self.tiempoFin = self.duracionVideo
+
+                exito, primerFrame = self.capturaVideo.read()
+                if not exito: raise RuntimeError("No se pudo leer el primer fotograma.")
+
+                self.altoOriginal, self.anchoOriginal = primerFrame.shape[:2]
+                imagenBase = Image.fromarray(np.asarray(cv2.cvtColor(primerFrame, cv2.COLOR_BGR2RGB)))
+            else:
+                self.imagenOriginal = Image.open(rutaArchivo)
+                self.formatoOriginal = self.imagenOriginal.format or "WEBP"
+                self.anchoOriginal, self.altoOriginal = self.imagenOriginal.size
+                imagenBase = self.imagenOriginal
+        except Exception as error:
+            messagebox.showerror("Error", f"No se pudo cargar el archivo: {error}")
+            self.cerrarVentana()
             return
 
-        # Calcular tamaño para mostrar en pantalla
-        self.display_w = w - 100
-        self.display_h = h - 200
+        # Dimensiones de vista previa dejando espacio para la línea de tiempo en video
+        margenVertical = 290 if self.modoVideo else 200
+        anchoMax = anchoVentana - 100
+        altoMax = max(250, altoVentana - margenVertical)
+        proporcion = min(anchoMax / self.anchoOriginal, altoMax / self.altoOriginal)
+        self.anchoNuevo = max(1, int(self.anchoOriginal * proporcion))
+        self.altoNuevo = max(1, int(self.altoOriginal * proporcion))
+        self.escalaX = self.anchoOriginal / self.anchoNuevo
+        self.escalaY = self.altoOriginal / self.altoNuevo
 
-        ratio = min(self.display_w / self.original_w, self.display_h / self.original_h)
-        self.new_w = int(self.original_w * ratio)
-        self.new_h = int(self.original_h * ratio)
+        imagenPrevia = imagenBase.resize((self.anchoNuevo, self.altoNuevo), Image.Resampling.LANCZOS)
+        self.fotoTk = ImageTk.PhotoImage(imagenPrevia)
 
-        # Imagen redimensionada para vista previa
-        self.resized_image = self.original_image.resize(
-            (self.new_w, self.new_h),
-            Image.Resampling.LANCZOS
+        # Variables de estado de selección espacial
+        self.rectanguloId = None
+        self.capasOscuras = []
+        self.esquinas = []
+        self.inicioX = 0
+        self.inicioY = 0
+        self.arrastrando = False
+        self.redimensionando = False
+        self.esquinaActiva = None
+        self.arrastreInicioX = 0
+        self.arrastreInicioY = 0
+        self.coordsArrastre = []
+
+        self.construirInterfaz()
+        if self.modoVideo:
+            self.ventana.update_idletasks()
+            self.anchoLineaTiempo = max(200, self.lienzoTiempo.winfo_width())
+            self.cargarMiniaturasLineaTiempo()
+            self.dibujarLineaTiempo()
+            self.extraerAudioAsync()
+        self.vincularEventos()
+
+    def crearBotonModerno(self, contenedorPadre, texto, comando, colorFondo = "#36393f", rutaImagen = None, tamanoImagen = (24,24), relleno = (20,12), expandir = True):
+        boton = Button(
+            contenedorPadre,
+            text = texto,
+            command = comando,
+            bg = colorFondo,
+            fg = colorTexto,
+            font = ("Segoe UI", 12, "bold"),
+            bd = 0,
+            padx = relleno[0],
+            pady = relleno[1],
+            cursor = self.cursor,
+            activebackground = colorFondo,
+            activeforeground = "white"
         )
-        self.tk_image = ImageTk.PhotoImage(self.resized_image)
 
-        # Header
-        header = Frame(self.window, bg="#1c1c1e", height=60)
-        header.pack(fill="x", padx=20, pady=(10, 0))
+        if rutaImagen and os.path.exists(rutaImagen):
+            try:
+                imagen = Image.open(rutaImagen).resize(tamanoImagen, Image.Resampling.LANCZOS)
+                fotoTk = ImageTk.PhotoImage(imagen)
+                boton.config(image = fotoTk, compound = "left" if texto else "center")
+                boton.image = fotoTk
+            except Exception as e: print(f"Error cargando icono {rutaImagen}: {e}")
 
-        Label(header, text="Arrastra para seleccionar el área a conservar (Presiona ENTER para aplicar)",
-              bg="#1c1c1e", fg="#ffffff", font=("Segoe UI", 12)).pack(side="left", pady=10)
+        if expandir: boton.pack(fill = 'x', padx = 15, pady = 5)
+        else : boton.pack(side = 'left', padx = 5, pady = 5)
 
-        cancelButton = Button(header, command=self.cancelar,
-                              bg="#3a3a3c", fg="white", font=("Segoe UI", 10),
-                              padx=15, pady=5, relief="flat", cursor="hand2")
+        boton.bind("<Enter>", lambda evento: boton.config(bg = self.adjust_color_lightness(colorFondo, 1.2)))
+        boton.bind("<Leave>", lambda evento: boton.config(bg = colorFondo))
 
+        return boton
+
+    def construirInterfaz(self):
+        encabezado = Frame(self.ventana, bg = fondo, height = 60)
+        encabezado.pack(fill = "x", padx = 20, pady = (10, 0))
+
+        textoAyuda = (
+            "Recorta la duración o arrastra sobre el video para recortar tamaño (ESPACIO: reproducir, ENTER: aplicar)"
+            if self.modoVideo
+            else "Arrastra para seleccionar el área a conservar (Presiona ENTER para aplicar u oprime el botón azul)"
+        )
+
+        Label(
+            encabezado,
+            text = textoAyuda,
+            bg = fondo,
+            fg = colorTexto,
+            font = ("Segoe UI", 12)
+        ).pack(side = "left", pady = 10)
+
+        self.etiquetaInfo = Label(
+            encabezado,
+            text = "",
+            bg = fondo,
+            fg = colorTexto,
+            font = ("Segoe UI", 14, "bold")
+        )
+        self.etiquetaInfo.pack(side = "right", pady = 5)
+
+        marcoLienzo = Frame(self.ventana, bg = fondoOscuro)
+        marcoLienzo.pack(pady = 10, padx = 20)
+
+        self.lienzo = Canvas(
+            marcoLienzo,
+            width = self.anchoNuevo,
+            height = self.altoNuevo,
+            cursor = "crosshair",
+            bg = fondoOscuro,
+            highlightthickness = 0
+        )
+        self.lienzo.pack()
+        self.imagenLienzoId = self.lienzo.create_image(0, 0, anchor="nw", image=self.fotoTk)
+
+        pie = Frame(self.ventana, bg=fondo)
+        pie.pack(fill="x", side="bottom", padx=20, pady=(5, 15))
+
+        if self.modoVideo: self.construirControlesVideo(pie)
+
+        textoBoton = "Aplicar Recorte" if self.modoVideo else "Guardar"
+        self.botonGuardar = Button(
+            pie,
+            text = textoBoton,
+            command = self.guardar,
+            bg = fondoBoton,
+            fg = colorTexto,
+            font = ("Segoe UI", 12, "bold"),
+            padx = 40,
+            pady = 12,
+            relief = "flat",
+            cursor = "hand2",
+            state = "disabled"
+        )
+
+        if os.path.exists("iconos/guardar.png"):
+            try:
+                icono = Image.open("iconos/guardar.png").resize((24, 24), Image.Resampling.LANCZOS)
+                fotoIcono = ImageTk.PhotoImage(icono)
+                self.botonGuardar.config(image = fotoIcono, compound = "left", padx = 15)
+                self.botonGuardar.image = fotoIcono
+            except Exception as e:
+                print(f"Error al cargar imagen de botón guardar: {e}")
+                pass
+
+        self.botonGuardar.pack(side = "top", pady = 5)
+
+    def construirControlesVideo(self, contenedor):
+        marcoControles = Frame(contenedor, bg = colorMarcoControles, padx = 12, pady = 10)
+        marcoControles.pack(fill = "x", pady = (0, 8))
+
+        self.btnReproducir = self.crearBotonModerno(
+            contenedorPadre = marcoControles,
+            texto = '',
+            comando = self.alternarReproduccion,
+            colorFondo = colorMarcoControles,
+            rutaImagen = "iconos/play.png",
+            tamanoImagen = (24, 24),
+            relleno = (8, 8),
+            expandir = False
+        )
+        self.btnReproducir.pack(side = "left", padx = (0, 12))
+
+        self.lblTiempo = Label(
+            marcoControles,
+            text = self.obtenerTextoTiempo(),
+            bg = colorMarcoControles,
+            fg = colorTexto,
+            font = ("Segoe UI", 14, "bold"),
+            justify = "right"
+        )
+        self.lblTiempo.pack(side = "right", padx = (12, 0))
+
+        self.lienzoTiempo = Canvas(
+            marcoControles,
+            height = self.altoLineaTiempo,
+            bg = fondoOscuro,
+            highlightthickness = 0,
+            cursor = "hand2"
+        )
+        self.lienzoTiempo.pack(side = "left", fill = "x", expand = True, padx = 5)
+
+    def vincularEventos(self):
+        self.lienzo.bind("<ButtonPress-1>", self.alPresionar)
+        self.lienzo.bind("<B1-Motion>", self.alArrastrar)
+        self.lienzo.bind("<ButtonRelease-1>", self.alSoltar)
+        self.ventana.bind("<Return>", self.alPresionarEnter)
+        self.ventana.bind("<Escape>", self.cancelar)
+
+        if self.modoVideo and self.lienzoTiempo:
+            self.ventana.bind("<space>", self.alternarReproduccion)
+            self.lienzoTiempo.bind("<ButtonPress-1>", self.alPresionarTiempo)
+            self.lienzoTiempo.bind("<B1-Motion>", self.alArrastrarTiempo)
+            self.lienzoTiempo.bind("<ButtonRelease-1>", self.alSoltarTiempo)
+
+    def obtenerTextoTiempo(self):
+        duracionRecorte = max(0.0, self.tiempoFin - self.tiempoInicio)
+        return f"{formatearTiempo(self.tiempoActual)} / {formatearTiempo(duracionRecorte)}"
+
+    def tiempoAPixel(self, segundos):
+        margen = 12
+        anchoUtil = self.anchoLineaTiempo - (margen * 2)
+        return margen + (segundos / self.duracionVideo) * anchoUtil
+
+    def pixelATiempo(self, x):
+        margen = 12
+        anchoUtil = self.anchoLineaTiempo - (margen * 2)
+        proporcion = (x - margen) / max(1, anchoUtil)
+        return max(0.0, min(self.duracionVideo, proporcion * self.duracionVideo))
+
+    def cargarMiniaturasLineaTiempo(self):
+        cantidadMiniaturas = 10
+        anchoMini = max(1, self.anchoLineaTiempo // cantidadMiniaturas)
+        altoMini = self.altoLineaTiempo - 8
+        self.miniaturasTk.clear()
+        self.lienzoTiempo.delete("all")
+
+        for i in range(cantidadMiniaturas):
+            frameObj = int((i / cantidadMiniaturas) * max(1, self.totalFrames - 3))
+            self.capturaVideo.set(cv2.CAP_PROP_POS_FRAMES, frameObj)
+            exito, frame = self.capturaVideo.read()
+            if exito:
+                frameRedeem = cv2.resize(frame, (anchoMini, altoMini), interpolation=cv2.INTER_AREA)
+                frameRgb = cv2.cvtColor(frameRedeem, cv2.COLOR_BGR2RGB)
+                foto = ImageTk.PhotoImage(Image.fromarray(np.asarray(frameRgb)))
+                self.miniaturasTk.append(foto)
+                self.lienzoTiempo.create_image(i * anchoMini, 4, anchor="nw", image=foto)
+
+        # Crea los elementos gráficos una sola vez
+        self.idsTiempo = {
+            "oscuroIzq": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = fondoOscuro, stipple = areaFueraSeleccion, outline = ""),
+            "oscuroDer": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = fondoOscuro, stipple = areaFueraSeleccion, outline = ""),
+            "bordeSup": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = colorRecorteTiempo, outline = ""),
+            "bordeInf": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = colorRecorteTiempo, outline = ""),
+            "manijaIzq": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = colorRecorteTiempo, outline = ""),
+            "manijaDer": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = colorRecorteTiempo, outline = ""),
+            "cabezal": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = colorTexto, outline = "")
+        }
+
+        self.mostrarFrameEnTiempo(0.0, forzarSalto = True)
+
+    def dibujarLineaTiempo(self):
+        if not self.lienzoTiempo or not self.idsTiempo:
+            return
+
+        xInicio = self.tiempoAPixel(self.tiempoInicio)
+        xFin = self.tiempoAPixel(self.tiempoFin)
+        xActual = self.tiempoAPixel(self.tiempoActual)
+        alto = self.altoLineaTiempo
+
+        self.lienzoTiempo.coords(self.idsTiempo["oscuroIzq"], 0, 0, xInicio, alto)
+        self.lienzoTiempo.coords(self.idsTiempo["oscuroDer"], xFin, 0, self.anchoLineaTiempo, alto)
+        self.lienzoTiempo.coords(self.idsTiempo["bordeSup"], xInicio, 0, xFin, 5)
+        self.lienzoTiempo.coords(self.idsTiempo["bordeInf"], xInicio, alto - 5, xFin, alto)
+        self.lienzoTiempo.coords(self.idsTiempo["manijaIzq"], xInicio - 10, 0, xInicio + 2, alto)
+        self.lienzoTiempo.coords(self.idsTiempo["manijaDer"], xFin - 2, 0, xFin + 10, alto)
+        self.lienzoTiempo.coords(self.idsTiempo["cabezal"], xActual - 2, 0, xActual + 2, alto)
+
+        if self.lblTiempo:
+            self.lblTiempo.config(text = self.obtenerTextoTiempo())
+
+    def mostrarFrameEnTiempo(self, segundos, forzarSalto=False):
+        if not self.capturaVideo:
+            return
+
+        self.tiempoActual = max(0.0, min(self.duracionVideo, segundos))
+        frameObjetivo = int(self.tiempoActual * self.fpsVideo)
+
+        if not forzarSalto and frameObjetivo == self.frameActualIdx:
+            return
+
+        if forzarSalto or frameObjetivo < self.frameActualIdx or frameObjetivo > self.frameActualIdx + 4:
+            self.capturaVideo.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
+            exito, frame = self.capturaVideo.read()
+        else:
+            exito, frame = False, None
+            while self.frameActualIdx < frameObjetivo:
+                exito, frame = self.capturaVideo.read()
+                self.frameActualIdx += 1
+                if not exito:
+                    break
+
+        if exito and frame is not None:
+            self.frameActualIdx = frameObjetivo
+            frameRedeem = cv2.resize(frame, (self.anchoNuevo, self.altoNuevo), interpolation = cv2.INTER_LINEAR)
+            frameRgb = cv2.cvtColor(frameRedeem, cv2.COLOR_BGR2RGB)
+            self.fotoTk = ImageTk.PhotoImage(Image.fromarray(np.asarray(frameRgb)))
+            self.lienzo.itemconfig(self.imagenLienzoId, image = self.fotoTk)
+
+    def alPresionarTiempo(self, evento):
+        self.detenerReproduccion()
+        x = evento.x
+        xInicio = self.tiempoAPixel(self.tiempoInicio)
+        xFin = self.tiempoAPixel(self.tiempoFin)
+
+        if abs(x - xInicio) <= 14:
+            self.elementoArrastradoTiempo = "inicio"
+        elif abs(x - xFin) <= 14:
+            self.elementoArrastradoTiempo = "fin"
+        else:
+            self.elementoArrastradoTiempo = "cabezal"
+            self.actualizarPosicionCabezal(x)
+
+    def alArrastrarTiempo(self, evento):
+        if not self.elementoArrastradoTiempo: return
+
+        tiempo = self.pixelATiempo(evento.x)
+        duracionMinima = 0.2
+
+        if self.elementoArrastradoTiempo == "inicio":
+            self.tiempoInicio = min(tiempo, self.tiempoFin - duracionMinima)
+            self.mostrarFrameEnTiempo(self.tiempoInicio, forzarSalto = True)
+        elif self.elementoArrastradoTiempo == "fin":
+            self.tiempoFin = max(tiempo, self.tiempoInicio + duracionMinima)
+            self.mostrarFrameEnTiempo(self.tiempoFin, forzarSalto = True)
+        elif self.elementoArrastradoTiempo == "cabezal":
+            self.actualizarPosicionCabezal(evento.x)
+
+        self.dibujarLineaTiempo()
+        self.actualizarEstadoGuardar()
+
+    def alSoltarTiempo(self, _evento = None):
+        self.elementoArrastradoTiempo = None
+
+    def actualizarPosicionCabezal(self, x):
+        tiempo = max(self.tiempoInicio, min(self.tiempoFin, self.pixelATiempo(x)))
+        self.mostrarFrameEnTiempo(tiempo, forzarSalto = True)
+
+    def extraerAudioAsync(self):
+        self.detenerAudio.clear()
+        self.archivoAudioTemp = os.path.join(tempfile.gettempdir(), f"temp_edit_audio_{uuid.uuid4().hex}.mp3")
+
+        def hiloAudio():
+            try:
+                self.clipAudio = VideoFileClip(self.rutaArchivo)
+                if self.clipAudio.audio and not self.detenerAudio.is_set():
+                    self.clipAudio.audio.write_audiofile(self.archivoAudioTemp, logger = None)
+                    self.clipAudio.close()
+                    self.clipAudio = None
+
+                    if not self.detenerAudio.is_set() and os.path.exists(self.archivoAudioTemp):
+                        pygame.mixer.music.load(self.archivoAudioTemp)
+                        self.audioListo = True
+                        if self.reproduciendo:
+                            pygame.mixer.music.play(start = self.tiempoActual)
+            except Exception as error:
+                print(f"Error extrayendo audio en editor: {error}")
+            finally:
+                if self.clipAudio:
+                    try:
+                        self.clipAudio.close()
+                        self.clipAudio = None
+                    except Exception as e:
+                        print(f"Error extrayendo audio en editor (finally): {e}")
+                        pass
+
+        threading.Thread(target = hiloAudio, daemon = True).start()
+
+    def alternarReproduccion(self, _evento=None):
+        if not self.modoVideo or not self.capturaVideo: return
+
+        if self.reproduciendo:
+            self.detenerReproduccion()
+        else:
+            if self.tiempoActual < self.tiempoInicio or self.tiempoActual >= self.tiempoFin - 0.05:
+                self.mostrarFrameEnTiempo(self.tiempoInicio, forzarSalto = True)
+
+            self.reproduciendo = True
+            self.tiempoBaseReloj = self.tiempoActual
+            self.tiempoInicioReloj = time.perf_counter()
+
+            if self.btnReproducir:
+                self.btnReproducir.config(image = self.iconoPausa)
+
+            if self.audioListo:
+                try:
+                    pygame.mixer.music.play(start = self.tiempoActual)
+                except Exception:
+                    pass
+
+            self.bucleReproduccion()
+
+    def detenerReproduccion(self):
+        self.reproduciendo = False
+        if self.idAfterVideo:
+            try:
+                self.ventana.after_cancel(self.idAfterVideo)
+            except Exception:
+                pass
+            self.idAfterVideo = None
+        if self.btnReproducir:
+            self.btnReproducir.config(image = self.iconoPlay)
         try:
-            img = Image.open('iconos/x.png').resize((24, 24), Image.Resampling.LANCZOS)
-            foto = ImageTk.PhotoImage(img)
-            cancelButton.config(image=foto, compound="left", padx=15)
-            cancelButton.image = foto
-        except: pass
-        cancelButton.pack(side="right", padx=5)
-
-        # Canvas con la imagen
-        canvas_frame = Frame(self.window, bg="#000000")
-        canvas_frame.pack(pady=10, padx=20)
-
-        self.canvas = Canvas(canvas_frame, width=self.new_w, height=self.new_h,
-                             cursor="crosshair", bg="#000000", highlightthickness=0)
-        self.canvas.pack()
-        self.canvas.create_image(0, 0, anchor="nw", image=self.tk_image)
-
-        # Variables de selección
-        self.rect_id = None
-        self.overlay_ids = []  # Para oscurecer área no seleccionada
-        self.handles = []  # Esquinas para redimensionar
-        self.start_x = None
-        self.start_y = None
-        self.end_x = None
-        self.end_y = None
-        self.dragging = False
-        self.resizing = False
-        self.resize_handle = None
-
-        # Eventos del Mouse
-        self.canvas.bind("<ButtonPress-1>", self.on_press)
-        self.canvas.bind("<B1-Motion>", self.on_drag)
-        self.canvas.bind("<ButtonRelease-1>", self.on_release)
-
-        # NUEVO: Evento del teclado para ENTER
-        self.window.bind("<Return>", self.on_enter)
-
-        # Footer con botones
-        footer = Frame(self.window, bg="#1c1c1e", height=80)
-        footer.pack(fill="x", side="bottom", padx=20, pady=20)
-
-        btn_text = "Guardar" if not modo_video else "Aplicar Recorte"
-        self.btn_guardar = Button(footer, text=btn_text, command=self.guardar,
-                                  bg="#007aff", fg="white", font=("Segoe UI", 12, "bold"),
-                                  padx=40, pady=12, relief="flat", cursor="hand2",
-                                  state="disabled")
-        try:
-            img = Image.open('iconos/guardar.png').resize((24, 24), Image.Resampling.LANCZOS)
-            foto = ImageTk.PhotoImage(img)
-            self.btn_guardar.config(image=foto, compound="left", padx=15)
-            self.btn_guardar.image = foto
-        except:
-            pass
-        self.btn_guardar.pack(side="bottom", pady=5)
-
-        self.label_info = Label(footer, text="", bg="#1c1c1e", fg="#8e8e93",
-                                font=("Segoe UI", 9))
-        self.label_info.pack(side="bottom", pady=5)
-
-    # NUEVO: Método para procesar el ENTER
-    def on_enter(self, event):
-        # Solo ejecuta el guardado si el botón está activo (es decir, hay un recorte válido)
-        if self.btn_guardar['state'] == 'normal':
-            self.guardar()
-
-    def on_press(self, event):
-        x = self.canvas.canvasx(event.x)
-        y = self.canvas.canvasy(event.y)
-
-        # Verificar si está clickeando en un handle de redimensión
-        if self.handles:
-            for i, handle in enumerate(self.handles):
-                coords = self.canvas.coords(handle)
-                if coords and len(coords) == 4:
-                    if coords[0] <= x <= coords[2] and coords[1] <= y <= coords[3]:
-                        self.resizing = True
-                        self.resize_handle = i
-                        return
-
-        # Verificar si está dentro de la selección existente (para mover)
-        if self.rect_id:
-            rect_coords = self.canvas.coords(self.rect_id)
-            if rect_coords and len(rect_coords) == 4:
-                if (rect_coords[0] <= x <= rect_coords[2] and
-                        rect_coords[1] <= y <= rect_coords[3]):
-                    self.dragging = True
-                    self.drag_start_x = x
-                    self.drag_start_y = y
-                    self.drag_rect_coords = rect_coords.copy()
-                    return
-
-        # Nueva selección
-        self.start_x = x
-        self.start_y = y
-        self.limpiar_seleccion()
-        self.rect_id = self.canvas.create_rectangle(
-            x, y, x, y,
-            outline="#007aff",
-            width=3
-        )
-
-    def on_drag(self, event):
-        x = self.canvas.canvasx(event.x)
-        y = self.canvas.canvasy(event.y)
-
-        # Limitar a los bordes del canvas
-        x = max(0, min(x, self.new_w))
-        y = max(0, min(y, self.new_h))
-
-        if self.resizing and self.resize_handle is not None:
-            # Redimensionar desde una esquina
-            rect_coords = list(self.canvas.coords(self.rect_id))
-            if self.resize_handle == 0:  # Superior izquierda
-                rect_coords[0] = x
-                rect_coords[1] = y
-            elif self.resize_handle == 1:  # Superior derecha
-                rect_coords[2] = x
-                rect_coords[1] = y
-            elif self.resize_handle == 2:  # Inferior derecha
-                rect_coords[2] = x
-                rect_coords[3] = y
-            elif self.resize_handle == 3:  # Inferior izquierda
-                rect_coords[0] = x
-                rect_coords[3] = y
-
-            self.canvas.coords(self.rect_id, *rect_coords)
-            self.actualizar_overlay()
-            self.actualizar_handles()
-            self.actualizar_info()
-
-        elif self.dragging:
-            # Mover toda la selección
-            dx = x - self.drag_start_x
-            dy = y - self.drag_start_y
-
-            new_coords = [
-                self.drag_rect_coords[0] + dx,
-                self.drag_rect_coords[1] + dy,
-                self.drag_rect_coords[2] + dx,
-                self.drag_rect_coords[3] + dy
-            ]
-
-            # Limitar movimiento a los bordes
-            if new_coords[0] < 0:
-                offset = -new_coords[0]
-                new_coords[0] += offset
-                new_coords[2] += offset
-            if new_coords[1] < 0:
-                offset = -new_coords[1]
-                new_coords[1] += offset
-                new_coords[3] += offset
-            if new_coords[2] > self.new_w:
-                offset = new_coords[2] - self.new_w
-                new_coords[0] -= offset
-                new_coords[2] -= offset
-            if new_coords[3] > self.new_h:
-                offset = new_coords[3] - self.new_h
-                new_coords[1] -= offset
-                new_coords[3] -= offset
-
-            self.canvas.coords(self.rect_id, *new_coords)
-            self.actualizar_overlay()
-            self.actualizar_handles()
-
-        elif self.rect_id:
-            # Dibujando nueva selección
-            self.canvas.coords(self.rect_id, self.start_x, self.start_y, x, y)
-            self.actualizar_overlay()
-            self.actualizar_info()
-
-    def on_release(self, event):
-        if self.rect_id:
-            coords = self.canvas.coords(self.rect_id)
-            if coords:
-                # Normalizar coordenadas
-                x1 = min(coords[0], coords[2])
-                y1 = min(coords[1], coords[3])
-                x2 = max(coords[0], coords[2])
-                y2 = max(coords[1], coords[3])
-
-                # Verificar que la selección tenga tamaño mínimo
-                if (x2 - x1) > 10 and (y2 - y1) > 10:
-                    self.canvas.coords(self.rect_id, x1, y1, x2, y2)
-                    self.end_x = x2
-                    self.end_y = y2
-                    self.start_x = x1
-                    self.start_y = y1
-                    self.actualizar_overlay()
-                    self.crear_handles()
-                    self.btn_guardar.config(state="normal")
-                else:
-                    self.limpiar_seleccion()
-
-        self.dragging = False
-        self.resizing = False
-        self.resize_handle = None
-        self.actualizar_info()
-
-    def limpiar_seleccion(self):
-        if self.rect_id:
-            self.canvas.delete(self.rect_id)
-            self.rect_id = None
-        for overlay_id in self.overlay_ids:
-            self.canvas.delete(overlay_id)
-        self.overlay_ids = []
-        for handle in self.handles:
-            self.canvas.delete(handle)
-        self.handles = []
-        self.btn_guardar.config(state="disabled")
-        self.label_info.config(text="")
-
-    def actualizar_overlay(self):
-        """Oscurece el área fuera de la selección (estilo iPhone)"""
-        for overlay_id in self.overlay_ids:
-            self.canvas.delete(overlay_id)
-        self.overlay_ids = []
-
-        if not self.rect_id:
-            return
-
-        coords = self.canvas.coords(self.rect_id)
-        if not coords or len(coords) != 4:
-            return
-
-        x1, y1, x2, y2 = coords
-
-        # Cuatro rectángulos oscuros alrededor de la selección
-        # Arriba
-        self.overlay_ids.append(
-            self.canvas.create_rectangle(0, 0, self.new_w, y1,
-                                         fill="#000000", stipple="gray50",
-                                         outline="")
-        )
-        # Abajo
-        self.overlay_ids.append(
-            self.canvas.create_rectangle(0, y2, self.new_w, self.new_h,
-                                         fill="#000000", stipple="gray50",
-                                         outline="")
-        )
-        # Izquierda
-        self.overlay_ids.append(
-            self.canvas.create_rectangle(0, y1, x1, y2,
-                                         fill="#000000", stipple="gray50",
-                                         outline="")
-        )
-        # Derecha
-        self.overlay_ids.append(
-            self.canvas.create_rectangle(x2, y1, self.new_w, y2,
-                                         fill="#000000", stipple="gray50",
-                                         outline="")
-        )
-
-        # Mantener el rectángulo de selección al frente
-        self.canvas.tag_raise(self.rect_id)
-
-    def crear_handles(self):
-        """Crea los puntos de arrastre en las esquinas (estilo iPhone)"""
-        for handle in self.handles:
-            self.canvas.delete(handle)
-        self.handles = []
-
-        if not self.rect_id:
-            return
-
-        coords = self.canvas.coords(self.rect_id)
-        if not coords or len(coords) != 4:
-            return
-
-        x1, y1, x2, y2 = coords
-        handle_size = 12
-
-        # Esquinas: superior-izq, superior-der, inferior-der, inferior-izq
-        corners = [
-            (x1, y1), (x2, y1), (x2, y2), (x1, y2)
-        ]
-
-        for cx, cy in corners:
-            handle = self.canvas.create_oval(
-                cx - handle_size, cy - handle_size,
-                cx + handle_size, cy + handle_size,
-                fill="#007aff", outline="#ffffff", width=2
-            )
-            self.handles.append(handle)
-
-    def actualizar_handles(self):
-        """Actualiza la posición de los handles"""
-        if not self.rect_id or not self.handles:
-            return
-
-        coords = self.canvas.coords(self.rect_id)
-        if not coords or len(coords) != 4:
-            return
-
-        x1, y1, x2, y2 = coords
-        handle_size = 12
-        corners = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
-
-        for i, (cx, cy) in enumerate(corners):
-            if i < len(self.handles):
-                self.canvas.coords(
-                    self.handles[i],
-                    cx - handle_size, cy - handle_size,
-                    cx + handle_size, cy + handle_size
-                )
-
-    def actualizar_info(self):
-        """Muestra las dimensiones de la selección"""
-        if not self.rect_id:
-            self.label_info.config(text="")
-            return
-
-        coords = self.canvas.coords(self.rect_id)
-        if not coords or len(coords) != 4:
-            return
-
-        # Calcular dimensiones en píxeles originales
-        x1, y1, x2, y2 = coords
-        scale_x = self.original_w / self.new_w
-        scale_y = self.original_h / self.new_h
-
-        width = int((x2 - x1) * scale_x)
-        height = int((y2 - y1) * scale_y)
-
-        self.label_info.config(text=f"Tamaño: {width} × {height} px")
-
-    def cancelar(self):
-        """Cierra sin guardar"""
-        try:
-            if self.modo_video and self.callback_guardado:
-                self.callback_guardado(None)
-
-            # Liberar el grab antes de destruir
-            if self.window.winfo_exists():
-                self.window.grab_release()
-                self.window.destroy()
+            pygame.mixer.music.stop()
         except Exception:
             pass
 
+    def bucleReproduccion(self):
+        if not self.reproduciendo or not self.capturaVideo: return
+
+        tiempoNuevo = self.tiempoBaseReloj + (time.perf_counter() - self.tiempoInicioReloj)
+        forzar = False
+        if tiempoNuevo >= self.tiempoFin:
+            if self.audioListo:
+                try:
+                    pygame.mixer.music.play(start = self.tiempoInicio)
+                except Exception:
+                    pass
+            tiempoNuevo = self.tiempoInicio
+            self.tiempoBaseReloj = self.tiempoInicio
+            self.tiempoInicioReloj = time.perf_counter()
+            forzar = True
+
+        self.mostrarFrameEnTiempo(tiempoNuevo, forzarSalto=forzar)
+        self.dibujarLineaTiempo()
+        self.idAfterVideo = self.ventana.after(15, self.bucleReproduccion)
+
+    def tieneRecorteDuracion(self):
+        return self.modoVideo and (self.tiempoInicio > 0.05 or self.tiempoFin < self.duracionVideo - 0.05)
+
+    def actualizarEstadoGuardar(self):
+        hayCambios = bool(self.rectanguloId) or self.tieneRecorteDuracion()
+        self.botonGuardar.config(state = "normal" if hayCambios else "disabled")
+
+    def alPresionarEnter(self, _evento = None):
+        if self.botonGuardar["state"] == "normal":
+            self.guardar()
+
+    def alPresionar(self, evento):
+        x = self.lienzo.canvasx(evento.x)
+        y = self.lienzo.canvasy(evento.y)
+
+        # Verifica si el clic fue en una esquina de redimension
+        for indice, esquina in enumerate(self.esquinas):
+            coords = self.lienzo.coords(esquina)
+            if len(coords) == 4 and coords[0] <= x <= coords[2] and coords[1] <= y <= coords[3]:
+                self.redimensionando = True
+                self.esquinaActiva = indice
+                return
+
+        # Verifica si el clic fue dentro de la selección para moverla
+        if self.rectanguloId:
+            coordsRect = self.lienzo.coords(self.rectanguloId)
+            if len(coordsRect) == 4 and coordsRect[0] <= x <= coordsRect[2] and coordsRect[1] <= y <= coordsRect[3]:
+                self.arrastrando = True
+                self.arrastreInicioX = x
+                self.arrastreInicioY = y
+                self.coordsArrastre = coordsRect.copy()
+                return
+
+        # Inicia una nueva selección
+        self.inicioX = x
+        self.inicioY = y
+        self.limpiarSeleccion()
+        self.rectanguloId = self.lienzo.create_rectangle(
+            x, y, x, y,
+            outline = bordeSeleccion,
+            width = 3
+        )
+
+    def alArrastrar(self, evento):
+        if not self.rectanguloId: return
+
+        x = max(0, min(self.lienzo.canvasx(evento.x), self.anchoNuevo))
+        y = max(0, min(self.lienzo.canvasy(evento.y), self.altoNuevo))
+
+        if self.redimensionando and self.esquinaActiva is not None:
+            coords = list(self.lienzo.coords(self.rectanguloId))
+            if self.esquinaActiva == 0:
+                coords[0], coords[1] = x, y
+            elif self.esquinaActiva == 1:
+                coords[2], coords[1] = x, y
+            elif self.esquinaActiva == 2:
+                coords[2], coords[3] = x, y
+            elif self.esquinaActiva == 3:
+                coords[0], coords[3] = x, y
+
+            self.lienzo.coords(self.rectanguloId, *coords)
+            self.actualizarCapasOscuras()
+            self.actualizarEsquinas()
+            self.actualizarInfo()
+
+        elif self.arrastrando:
+            desplazamientoX = x - self.arrastreInicioX
+            desplazamientoY = y - self.arrastreInicioY
+
+            anchoSel = self.coordsArrastre[2] - self.coordsArrastre[0]
+            altoSel = self.coordsArrastre[3] - self.coordsArrastre[1]
+
+            nuevoX1 = max(0, min(self.coordsArrastre[0] + desplazamientoX, self.anchoNuevo - anchoSel))
+            nuevoY1 = max(0, min(self.coordsArrastre[1] + desplazamientoY, self.altoNuevo - altoSel))
+
+            self.lienzo.coords(self.rectanguloId, nuevoX1, nuevoY1, nuevoX1 + anchoSel, nuevoY1 + altoSel)
+            self.actualizarCapasOscuras()
+            self.actualizarEsquinas()
+
+        else:
+            self.lienzo.coords(self.rectanguloId, self.inicioX, self.inicioY, x, y)
+            self.actualizarCapasOscuras()
+            self.actualizarInfo()
+
+    def alSoltar(self, _evento = None):
+        if self.rectanguloId:
+            coords: list[float] = self.lienzo.coords(self.rectanguloId)
+            if len(coords) == 4:
+                x1, x2 = sorted((coords[0], coords[2]))
+                y1, y2 = sorted((coords[1], coords[3]))
+
+                if (x2 - x1) > 10 and (y2 - y1) > 10:
+                    self.lienzo.coords(self.rectanguloId, x1, y1, x2, y2)
+                    self.actualizarCapasOscuras()
+                    self.crearEsquinas()
+                    self.actualizarEstadoGuardar()
+                else:
+                    self.limpiarSeleccion()
+
+        self.arrastrando = False
+        self.redimensionando = False
+        self.esquinaActiva = None
+        self.actualizarInfo()
+
+    def limpiarSeleccion(self):
+        if self.rectanguloId:
+            self.lienzo.delete(self.rectanguloId)
+            self.rectanguloId = None
+
+        for capaId in self.capasOscuras:
+            self.lienzo.delete(capaId)
+        self.capasOscuras.clear()
+
+        for esquinaId in self.esquinas:
+            self.lienzo.delete(esquinaId)
+        self.esquinas.clear()
+
+        self.actualizarEstadoGuardar()
+        self.etiquetaInfo.config(text = "")
+
+    def actualizarCapasOscuras(self):
+        if not self.rectanguloId: return
+
+        coords: list[float | int] = self.lienzo.coords(self.rectanguloId)
+        if len(coords) != 4: return
+
+        x1, x2 = sorted((coords[0], coords[2]))
+        y1, y2 = sorted((coords[1], coords[3]))
+
+        regiones = (
+            (0, 0, self.anchoNuevo, y1),
+            (0, y2, self.anchoNuevo, self.altoNuevo),
+            (0, y1, x1, y2),
+            (x2, y1, self.anchoNuevo, y2)
+        )
+
+        # Crea los 4 rectángulos una sola vez y luego solo actualiza coordenadas
+        if not self.capasOscuras:
+            for region in regiones:
+                capaId = self.lienzo.create_rectangle(
+                    *region,
+                    fill = fondoOscuro,
+                    stipple = areaFueraSeleccion,
+                    outline = ""
+                )
+                self.capasOscuras.append(capaId)
+        else:
+            for capaId, region in zip(self.capasOscuras, regiones):
+                self.lienzo.coords(capaId, *region)
+
+        self.lienzo.tag_raise(self.rectanguloId)
+        for esquinaId in self.esquinas:
+            self.lienzo.tag_raise(esquinaId)
+
+    def crearEsquinas(self):
+        for esquinaId in self.esquinas:
+            self.lienzo.delete(esquinaId)
+        self.esquinas.clear()
+
+        coords: list[float | int] = self.lienzo.coords(self.rectanguloId)
+        if len(coords) != 4:
+            return
+
+        x1, y1, x2, y2 = coords
+        radio = 12
+        puntos = ((x1, y1), (x2, y1), (x2, y2), (x1, y2))
+
+        for cx, cy in puntos:
+            esquinaId = self.lienzo.create_oval(
+                cx - radio, cy - radio,
+                cx + radio, cy + radio,
+                fill = bordeSeleccion,
+                outline = colorTexto,
+                width = 2
+            )
+            self.esquinas.append(esquinaId)
+
+    def actualizarEsquinas(self):
+        if not self.rectanguloId or not self.esquinas:
+            return
+
+        coords = self.lienzo.coords(self.rectanguloId)
+        if len(coords) != 4:
+            return
+
+        x1, y1, x2, y2 = coords
+        radio = 12
+        puntos = ((x1, y1), (x2, y1), (x2, y2), (x1, y2))
+
+        for esquinaId, (cx, cy) in zip(self.esquinas, puntos):
+            self.lienzo.coords(esquinaId, cx - radio, cy - radio, cx + radio, cy + radio)
+
+    def actualizarInfo(self):
+        if not self.rectanguloId:
+            self.etiquetaInfo.config(text = "")
+            return
+
+        coords = self.lienzo.coords(self.rectanguloId)
+        if len(coords) != 4: return
+
+        anchoReal = int(abs(coords[2] - coords[0]) * self.escalaX)
+        altoReal = int(abs(coords[3] - coords[1]) * self.escalaY)
+        self.etiquetaInfo.config(text = f"Tamaño: {anchoReal} x {altoReal} px")
+
+    def cerrarVentana(self):
+        self.detenerReproduccion()
+        self.detenerAudio.set()
+        self.audioListo = False
+
+        try:
+            pygame.mixer.music.stop()
+            pygame.mixer.music.unload()
+        except Exception:
+            pass
+
+        if self.clipAudio:
+            try:
+                self.clipAudio.close()
+            except Exception:
+                pass
+            self.clipAudio = None
+
+        if self.archivoAudioTemp:
+            rutaAudio = self.archivoAudioTemp
+            self.archivoAudioTemp = None
+
+            def limpiarAudio():
+                for _ in range(10):
+                    try:
+                        if os.path.exists(rutaAudio):
+                            os.remove(rutaAudio)
+                        break
+                    except Exception:
+                        time.sleep(0.2)
+
+            threading.Thread(target = limpiarAudio, daemon = True).start()
+
+        if self.capturaVideo:
+            try:
+                self.capturaVideo.release()
+            except Exception as e:
+                print(f"Error al cerrar video: {e}")
+                pass
+            self.capturaVideo = None
+
+        if self.imagenOriginal:
+            try: self.imagenOriginal.close()
+            except Exception as e:
+                print(f"Error al cerrar imagen: {e}")
+                pass
+            self.imagenOriginal = None
+
+        try:
+            if self.ventana.winfo_exists():
+                self.ventana.grab_release()
+                self.ventana.destroy()
+        except Exception as e:
+            print(f"Error al cerrar ventana: {e}")
+            pass
+
+    def cancelar(self, _evento = None):
+        if self.modoVideo and self.alGuardar:
+            try:
+                self.alGuardar(None)
+            except Exception:
+                pass
+        self.cerrarVentana()
+
     def guardar(self):
-        """Guarda la imagen recortada o retorna las coordenadas"""
-        if not self.rect_id:
+        if not self.rectanguloId:
             messagebox.showwarning("Advertencia", "Primero selecciona un área.")
             return
 
         try:
-            coords = self.canvas.coords(self.rect_id)
-            # Coordenadas Inválidas
-            if not coords or len(coords) != 4: return
+            coordsReales = None
+            if self.rectanguloId:
+                coords: list[float] = self.lienzo.coords(self.rectanguloId)
+                if len(coords) == 4:
+                    x1, x2 = sorted((coords[0], coords[2]))
+                    y1, y2 = sorted((coords[1], coords[3]))
+                    if (x2 - x1) >= 5 and (y2 - y1) >= 5:
+                        realX1 = max(0, int(x1 * self.escalaX))
+                        realY1 = max(0, int(y1 * self.escalaY))
+                        realX2 = min(self.anchoOriginal, int(x2 * self.escalaX))
+                        realY2 = min(self.altoOriginal, int(y2 * self.escalaY))
+                        if realX2 > realX1 and realY2 > realY1:
+                            coordsReales = (realX1, realY1, realX2, realY2)
 
-            # Normalizar coordenadas
-            x1 = min(coords[0], coords[2])
-            y1 = min(coords[1], coords[3])
-            x2 = max(coords[0], coords[2])
-            y2 = max(coords[1], coords[3])
+            if self.modoVideo:
+                if not coordsReales and not self.tieneRecorteDuracion():
+                    messagebox.showwarning("Advertencia", "Selecciona un recorte de duración o de tamaño.")
+                    return
 
-            # Validar que el área no sea demasiado pequeña
-            if (x2 - x1) < 5 or (y2 - y1) < 5:
-                messagebox.showwarning("Área muy pequeña", "Selecciona un área más grande para recortar.")
+                datosEdicion = {
+                    "coords": coordsReales,
+                    "inicio": round(self.tiempoInicio, 2),
+                    "fin": round(self.tiempoFin, 2),
+                    "recortarTiempo": self.tieneRecorteDuracion()
+                }
+                self.cerrarVentana()
+                if self.alGuardar:
+                    self.alGuardar(datosEdicion)
                 return
 
-            # Calcular factor de escala (Pantalla → Original)
-            scale_x = self.original_w / self.new_w
-            scale_y = self.original_h / self.new_h
-
-            # Convertir a coordenadas de la imagen original
-            real_x1 = max(0, int(x1 * scale_x))
-            real_y1 = max(0, int(y1 * scale_y))
-            real_x2 = min(self.original_w, int(x2 * scale_x))
-            real_y2 = min(self.original_h, int(y2 * scale_y))
-
-            # Validar coordenadas finales
-            if real_x2 <= real_x1 or real_y2 <= real_y1:
-                messagebox.showerror("Error", "Coordenadas de recorte inválidas")
+            if not coordsReales:
+                messagebox.showwarning("Advertencia", "Primero selecciona un área válida.")
                 return
 
-            if self.modo_video:
-                # Retornar coordenadas para recorte de video
-                try:
-                    if self.window.winfo_exists():
-                        self.window.grab_release()
-                        self.window.destroy()
-                except Exception as e:
-                    print(f"Error al cerrar ventana: {e}")
+            if not self.imagenOriginal or not os.path.exists(self.rutaArchivo):
+                raise FileNotFoundError(f"Archivo no disponible: {self.rutaArchivo}")
 
-                try:
-                    if self.callback_guardado:
-                        self.callback_guardado((real_x1, real_y1, real_x2, real_y2))
-                except Exception as e:
-                    messagebox.showerror("Error", f"Error al procesar: {e}")
-            else:
-                # Recortar y sobrescribir la imagen
-                try:
-                    # Verificar que la imagen original sigue disponible
-                    if not self.original_image: raise Exception("Imagen original no disponible")
+            imagenRecortada = self.imagenOriginal.crop(coordsReales)
+            self.imagenOriginal.close()
+            self.imagenOriginal = None
 
-                    # Hacer el recorte
-                    cropped = self.original_image.crop((real_x1, real_y1, real_x2, real_y2))
+            try:
+                imagenRecortada.save(self.rutaArchivo, format=self.formatoOriginal)
+            except PermissionError:
+                rutaTemporal = f"{self.rutaArchivo}.tmp"
+                imagenRecortada.save(rutaTemporal, format=self.formatoOriginal)
+                os.replace(rutaTemporal, self.rutaArchivo)
 
-                    # Verificar que el archivo existe y es escribible
-                    if not os.path.exists(self.image_path): raise Exception(f"Archivo no encontrado: {self.image_path}")
+            self.cerrarVentana()
+            messagebox.showinfo("Guardado", "Recorte Completado")
 
-                    # Guardar con manejo de permisos
-                    try:
-                        cropped.save(self.image_path)
-                    except PermissionError:
-                        # Intentar guardar en temporal y luego mover
-                        temp_path = f"{self.image_path}.tmp"
-                        cropped.save(temp_path)
-                        os.replace(temp_path, self.image_path)
+            if self.alGuardar: self.alGuardar()
 
-                    # Cerrar ventana de forma segura
-                    try:
-                        if self.window.winfo_exists():
-                            self.window.grab_release()
-                            self.window.destroy()
-                    except Exception as e:
-                        print(f"Error al cerrar ventana: {e}")
-
-                    # Mostrar confirmación
-                    messagebox.showinfo("Guardado", "Recorte Completado")
-
-                    # Ejecutar callback
-                    if self.callback_guardado:
-                        try:
-                            self.callback_guardado()
-                        except Exception as e:
-                            print(f"Error en callback: {e}")
-
-                except Exception as e:
-                    print(f"Error al guardar imagen: {e}")
-                    messagebox.showerror("Error", f"No se pudo guardar la imagen:\n{str(e)}")
-
-        except Exception as e:
-            print(f"Error crítico en guardar: {e}")
-            import traceback
+        except Exception as error:
             traceback.print_exc()
-            messagebox.showerror("Error Crítico",
-                                 f"Ocurrió un error inesperado:\n{str(e)}\n\nRevisa la consola para más detalles.")
+            print(f"Error - No se pudieron guardar los cambios: {error}")
+            messagebox.showerror("Error", f"No se pudieron guardar los cambios")
