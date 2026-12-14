@@ -11,6 +11,8 @@ import cv2
 import threading
 import pygame
 from moviepy import VideoFileClip
+
+from LogicaFechas import OrganizadorFechas
 from LogicaRenombramiento import Renombramiento
 from LogicaFacial import Rostros
 from EditorImagen import EditorImagen, colorTexto
@@ -118,6 +120,9 @@ class Clasificador:
         self.iconoSilenciarAudio = cargarIcono("iconos/silenciarAudio.png", (16, 16))
         
         self.ventana.protocol("WM_DELETE_WINDOW", self.cerrarAplicacion)
+
+        self.modoClasificacion = "rostros"
+        self.organizadorFechas = OrganizadorFechas()
         
         self.setup_ui()
         self.ventana.mainloop()
@@ -131,6 +136,43 @@ class Clasificador:
         
         self.crearBotonModerno(self.panel_izquierdo, "Origen", self.seleccionarCarpeta, COLOR_ACCENT, rutaImagen="iconos/carpetaIcono.png")
         self.crearBotonModerno(self.panel_izquierdo, "Destino (IA)", self.carpetaPrincipalDestino, COLOR_ACCENT, rutaImagen="iconos/carpetaIcono.png")
+
+        Label(
+            self.panel_izquierdo,
+            text="MODO DE ORGANIZACIÓN",
+            bg=COLOR_SIDEBAR,
+            fg=COLOR_TEXT_SEC,
+            font=("Arial", 8, "bold")
+        ).pack(pady=(10, 5), anchor="w", padx=15)
+
+        frameModo = Frame(self.panel_izquierdo, bg=COLOR_SIDEBAR)
+        frameModo.pack(fill="x", padx=15, pady=(0, 10))
+
+        self.btnModoRostros = Button(
+            frameModo,
+            text="Rostros",
+            command=lambda: self.cambiarModo("rostros"),
+            bg=COLOR_ACCENT,
+            fg="white",
+            font=("Segoe UI", 9, "bold"),
+            bd=0,
+            pady=6,
+            cursor=self.cursor
+        )
+        self.btnModoRostros.pack(side="left", fill="x", expand=True, padx=(0, 3))
+
+        self.btnModoFechas = Button(
+            frameModo,
+            text="Fechas",
+            command=lambda: self.cambiarModo("fechas"),
+            bg="#36393f",
+            fg="#b9bbbe",
+            font=("Segoe UI", 9, "bold"),
+            bd=0,
+            pady=6,
+            cursor=self.cursor
+        )
+        self.btnModoFechas.pack(side="right", fill="x", expand=True, padx=(3, 0))
         
         Frame(self.panel_izquierdo, bg="#40444b", height=1).pack(fill='x', padx=15, pady=15)
         
@@ -185,6 +227,17 @@ class Clasificador:
                                         font=("Segoe UI", 9), wraplength=210, justify="left")
         self.lbl_nombre_archivo.pack(anchor="w", pady=(0, 10))
 
+        self.lblMetadatos = Label(
+            self.frameArchivoActual,
+            text="",
+            bg="#202225",
+            fg=COLOR_TEXT_SEC,
+            font=("Segoe UI", 8),
+            wraplength=210,
+            justify="left"
+        )
+        self.lblMetadatos.pack(anchor="w", pady=(0, 10))
+
         self.btnEliminar = Button(
             self.frameArchivoActual,
             text="Eliminar (Supr)",
@@ -208,7 +261,7 @@ class Clasificador:
         self.ventana.bind('<Delete>', atajoEliminar)
         self.ventana.bind('<BackSpace>', atajoEliminar)
 
-        self.panel_derecho = Frame(self.ventana, bg=COLOR_SIDEBAR, width=280)
+        self.panel_derecho = Frame(self.ventana, bg=COLOR_SIDEBAR, width=340)
         self.panel_derecho.pack(side='right', fill='y')
         self.panel_derecho.pack_propagate(False)
 
@@ -291,7 +344,7 @@ class Clasificador:
                                         font=("Segoe UI", 11, "bold"),
                                         bd=0, padx=8, cursor=self.cursor,
                                         relief="flat")
-        img = Image.open('iconos/x.png').resize((24, 24), Image.Resampling.LANCZOS)
+        img = Image.open('iconos/cerrar.png').resize((24, 24), Image.Resampling.LANCZOS)
         foto = ImageTk.PhotoImage(img)
         self.btn_limpiar_filtro.config(image=foto, compound="left", padx=15)
         self.btn_limpiar_filtro.image = foto
@@ -301,20 +354,23 @@ class Clasificador:
         def on_leave_x(e): self.btn_limpiar_filtro['fg'] = "#8e8e93"
         self.btn_limpiar_filtro.bind("<Enter>", on_enter_x)
         self.btn_limpiar_filtro.bind("<Leave>", on_leave_x)
-        
+
         self.frame_lista = Frame(self.panel_derecho, bg=COLOR_SIDEBAR)
-        self.frame_lista.pack(fill='both', expand=True, padx=5, pady=5)
-        
+        self.frame_lista.pack(fill="both", expand=True, padx=5, pady=5)
+
         self.canvas = Canvas(self.frame_lista, bg=COLOR_SIDEBAR, highlightthickness=0)
         self.scrollbar = Scrollbar(self.frame_lista, orient="vertical", command=self.canvas.yview)
         self.scrollFrame = Frame(self.canvas, bg=COLOR_SIDEBAR)
-        
-        self.scrollFrame.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.create_window((0, 0), window=self.scrollFrame, anchor="nw", width=250)
+
+        self.ventanaScrollId = self.canvas.create_window((0, 0), window=self.scrollFrame, anchor="nw")
         self.canvas.configure(yscrollcommand=self.scrollbar.set)
-        
-        self.canvas.pack(side="left", fill="both", expand=True)
+
+        # Empaqueta primero el scrollbar vertical para evitar que se oculte
         self.scrollbar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+
+        self.scrollFrame.bind("<Configure>", self.actualizarRegionScroll)
+        self.canvas.bind("<Configure>", self.actualizarRegionScroll)
         self._bind_mouse_scroll(self.canvas)
 
         self.panel_central = Frame(self.ventana, bg=COLOR_BG)
@@ -419,9 +475,25 @@ class Clasificador:
             return f"#{r:02x}{g:02x}{b:02x}"
         except: return color_hex
 
+    def actualizarRegionScroll(self, _evento = None):
+        anchoCanvas = self.canvas.winfo_width()
+        anchoContenido = self.scrollFrame.winfo_reqwidth()
+        self.canvas.itemconfig(self.ventanaScrollId, width = max(anchoCanvas, anchoContenido))
+        self.canvas.configure(scrollregion = self.canvas.bbox("all"))
+
     def _bind_mouse_scroll(self, widget):
         widget.bind("<MouseWheel>", self.scroll_with_mouse)
-        widget.bind("<Button-4>", self.scroll_with_mouse); widget.bind("<Button-5>", self.scroll_with_mouse)
+        widget.bind("<Button-4>", self.scroll_with_mouse)
+        widget.bind("<Button-5>", self.scroll_with_mouse)
+        widget.bind("<Shift-MouseWheel>", self.scrollHorizontal)
+        widget.bind("<Shift-Button-4>", self.scrollHorizontal)
+        widget.bind("<Shift-Button-5>", self.scrollHorizontal)
+
+    def scrollHorizontal(self, evento):
+        if evento.num == 4 or evento.delta > 0:
+            self.canvas.xview_scroll(-1, "units")
+        elif evento.num == 5 or evento.delta < 0:
+            self.canvas.xview_scroll(1, "units")
 
     def ajustar_scrollFrame(self, event=None):
         self.canvas.itemconfig(self.canvas.create_window((0, 0), window=self.scrollFrame, anchor='nw', width=self.canvas.winfo_width()))
@@ -429,6 +501,82 @@ class Clasificador:
     def scroll_with_mouse(self, event):
         if event.num == 4 or event.delta > 0: self.canvas.yview_scroll(-1, "units")
         elif event.num == 5 or event.delta < 0: self.canvas.yview_scroll(1, "units")
+
+    def cambiarModo(self, nuevoModo):
+        if self.modoClasificacion == nuevoModo:
+            return
+
+        self.modoClasificacion = nuevoModo
+
+        if nuevoModo == "rostros":
+            self.btnModoRostros.config(bg=COLOR_ACCENT, fg="white")
+            self.btnModoFechas.config(bg="#36393f", fg="#b9bbbe")
+            if hasattr(self, "lblTituloMotor"):
+                self.lblTituloMotor.config(text="MOTOR DE IA")
+        else:
+            self.btnModoFechas.config(bg=COLOR_ACCENT, fg="white")
+            self.btnModoRostros.config(bg="#36393f", fg="#b9bbbe")
+            if hasattr(self, "lblTituloMotor"):
+                self.lblTituloMotor.config(text="METADATOS DE FECHA")
+
+        # Reanaliza el archivo actual en el nuevo modo
+        if self.lista:
+            self.current_job_id += 1
+            jobId = self.current_job_id
+            self.sugerenciaIA.set("Analizando...")
+            threading.Thread(
+                target=self._predecir_actual,
+                args=(self.lista[self.indiceActual], jobId),
+                daemon=True
+            ).start()
+
+    def cargarMetadatosAsync(self, rutaArchivo, esVideo, jobId):
+        def tarea():
+            _, _, _, datos = self.organizadorFechas.analizarArchivo(rutaArchivo, esVideo)
+            if jobId == self.current_job_id:
+                self.ventana.after(0, lambda: self.actualizarPanelMetadatos(datos))
+
+        threading.Thread(target=tarea, daemon=True).start()
+
+    def actualizarPanelMetadatos(self, datos):
+        if not hasattr(self, "lblMetadatos"):
+            return
+
+        fechaTxt = datos["fecha"].strftime("%d/%m/%Y %H:%M") if datos.get("fecha") else "Sin fecha"
+        texto = (
+            f"Fecha: {fechaTxt} ({datos.get('origenFecha', '-')})\n"
+            f"Ubicación: {datos.get('ubicacion', 'Sin ubicación')}\n"
+            f"Dispositivo: {datos.get('dispositivo', 'Desconocido')}\n"
+            f"Resolución: {datos.get('resolucion', '-')}"
+        )
+        self.lblMetadatos.config(text=texto)
+
+    def cargarCarpetasDestino(self):
+        if not self.carpetaDestino or not os.path.exists(self.carpetaDestino):
+            return
+
+        self.carpetasDestino = {}
+
+        for carpeta in sorted(os.listdir(self.carpetaDestino)):
+            rutaNivel1 = os.path.join(self.carpetaDestino, carpeta)
+            if not os.path.isdir(rutaNivel1):
+                continue
+
+            if self.modoClasificacion == "fechas":
+                subcarpetas = [
+                    sub for sub in sorted(os.listdir(rutaNivel1))
+                    if os.path.isdir(os.path.join(rutaNivel1, sub))
+                ]
+                if subcarpetas:
+                    for sub in subcarpetas:
+                        clave = f"{carpeta} / {sub}"
+                        self.carpetasDestino[clave] = os.path.join(rutaNivel1, sub)
+                else:
+                    self.carpetasDestino[carpeta] = rutaNivel1
+            else:
+                self.carpetasDestino[carpeta] = rutaNivel1
+
+        self.actualizarBotones()
 
     def actualizarBotones(self):
         """Actualiza la lista de carpetas agregando un botón de vista previa."""
@@ -446,7 +594,8 @@ class Clasificador:
                 comando=lambda c=carpeta: self.clasificar(c),
                 rutaImagen="iconos/carpetaIcono.png"
             )
-            btnCarpeta.pack(fill='x', padx=2, pady=1)
+            btnCarpeta.config(anchor = "w", padx = 8, pady = 8)
+            btnCarpeta.pack(fill = 'x', padx = 2, pady = 1)
 
             # Eventos de clic derecho para abrir vista previa
             btnCarpeta.bind("<Button-3>", lambda e, c=carpeta: self.mostrarVistaPrevia(c))
@@ -714,7 +863,7 @@ class Clasificador:
         self.estado_carga_texto.set("Iniciando Motor IA...")
         self.ia = Rostros(self.carpetaDestino, llamadaLog = print, progreso = self.actualizar_barra_ia)
         self.ia.cargarReferenciasAsync()
-        self.carpetasDestino = {f: os.path.join(self.carpetaDestino, f) for f in os.listdir(self.carpetaDestino) if os.path.isdir(os.path.join(self.carpetaDestino, f))}
+        self.cargarCarpetasDestino()
         self.actualizarBotones()
         
     def cargarElementos(self):
@@ -913,6 +1062,13 @@ class Clasificador:
 
         self.lbl_contador.config(text=f"{self.indiceActual + 1} / {len(self.lista)}")
         self.lbl_nombre_archivo.config(text=nombre_archivo)
+
+        esVideoActual = ext in self.videoValido
+        if ext in self.imagenValida or esVideoActual:
+            self.cargarMetadatosAsync(contenido, esVideoActual, job_id)
+        elif hasattr(self, "lblMetadatos"):
+            self.lblMetadatos.config(text="Sin metadatos multimedia")
+
         self.ventana.update_idletasks()
 
         w_frame = self.frame_imagen.winfo_width()
@@ -1018,11 +1174,11 @@ class Clasificador:
         self.btn_accion_ia.pack_forget()
         self.card_ia.config(bg="#202225")
 
-        if self.ia:
+        if self.modoClasificacion == "fechas" or self.ia:
             self.sugerenciaIA.set("Analizando...")
 
             def iniciarAnalisisDelay():
-                time.sleep(0.3)
+                time.sleep(0.15 if self.modoClasificacion == "fechas" else 0.3)
                 if job_id == self.current_job_id:
                     threading.Thread(
                         target=self._predecir_actual,
@@ -1030,9 +1186,9 @@ class Clasificador:
                         daemon=True
                     ).start()
 
-            # Ejecutar en un thread separado
             threading.Thread(target=iniciarAnalisisDelay, daemon=True).start()
-        else: self.sugerenciaIA.set("IA Inactiva")
+        else:
+            self.sugerenciaIA.set("IA Inactiva")
             
     def abrirEditor(self, image_path):
         """Abre el editor de imágenes con manejo de errores mejorado"""
@@ -1230,6 +1386,51 @@ class Clasificador:
         # Verificar que el archivo existe
         if not os.path.exists(image_path):
             print(f"Archivo no encontrado para análisis: {image_path}")
+            return
+
+        if self.modoClasificacion == "fechas":
+            extension = os.path.splitext(image_path)[1].lower()
+            esVideo = extension in self.videoValido
+            anio, mesAnio, textoSugerencia, datos = self.organizadorFechas.analizarArchivo(image_path, esVideo)
+
+            if job_id != self.current_job_id:
+                return
+
+            def actualizarUiFecha():
+                self.actualizarPanelMetadatos(datos)
+                self.sugerenciaIA.set(textoSugerencia)
+
+                if not anio or not mesAnio or not self.carpetaDestino:
+                    self.btn_accion_ia.pack_forget()
+                    self.ventana.unbind("<i>")
+                    self.ventana.unbind("<I>")
+                    return
+
+                claveCarpeta = f"{anio} / {mesAnio}"
+                existeCarpeta = claveCarpeta in self.carpetasDestino
+                textoBoton = f"Mover a: {claveCarpeta} (I)" if existeCarpeta else f"Crear y Mover a: {claveCarpeta} (I)"
+
+                def ejecutarMovimientoFecha(event=None):
+                    if event and event.widget.winfo_class() in ("Entry", "Text"):
+                        return
+                    if job_id != self.current_job_id:
+                        return
+
+                    if claveCarpeta not in self.carpetasDestino:
+                        rutaNueva = os.path.join(self.carpetaDestino, anio, mesAnio)
+                        os.makedirs(rutaNueva, exist_ok=True)
+                        self.cargarCarpetasDestino()
+
+                    self.ventana.unbind("<i>")
+                    self.ventana.unbind("<I>")
+                    self.clasificar(claveCarpeta)
+
+                self.btn_accion_ia.config(text=textoBoton, command=ejecutarMovimientoFecha)
+                self.btn_accion_ia.pack(fill="x", pady=5)
+                self.ventana.bind("<i>", ejecutarMovimientoFecha)
+                self.ventana.bind("<I>", ejecutarMovimientoFecha)
+
+            self.ventana.after(0, actualizarUiFecha)
             return
         
         lock_adquirido = self.ia_lock.acquire(blocking=False)
@@ -1531,7 +1732,7 @@ class Clasificador:
 
             # Aprendizaje Activo
             extension = os.path.splitext(contenido)[1].lower()
-            if hasattr(self, 'ia') and self.ia and extension in self.imagenValida:
+            if self.modoClasificacion == "rostros" and hasattr(self, "ia") and self.ia and extension in self.imagenValida:
                 # Usar un hilo secundario para evitar que la interfaz se congele
                 threading.Thread(
                     target=self.ia.agregarImagenReferencia,
