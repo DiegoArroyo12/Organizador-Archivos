@@ -2,7 +2,7 @@ import hashlib
 import os
 import sys
 
-NOMBRE_APP = "ClasificadorArchivos"
+NOMBRE_APP = "OrganizadorArchivos"
 
 def obtenerCarpetaDatos():
     """Devuelve la carpeta fija para configuración, caché y temporales."""

@@ -8,9 +8,8 @@ import numpy as np
 from deepface import DeepFace
 from Rutas import obtenerRutaCache
 
-EXTENSIONES_IMAGEN = ('.jpg', '.png', '.jpeg', '.webp')
+EXTENSIONES_IMAGEN = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.heic', '.heif', '.webp')
 EXTENSIONES_VIDEO = ('.mp4', '.avi', '.mov', '.mkv')
-
 
 def calcularDistanciaCoseno(origen, prueba):
     normaOrigen = np.linalg.norm(origen)

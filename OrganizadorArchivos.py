@@ -1,0 +1,2197 @@
+import os
+import shutil
+import platform
+import uuid
+import time
+import tempfile
+import threading
+import traceback
+import cv2
+import pygame
+from typing import Any
+from PIL import Image, ImageTk, ImageSequence
+from moviepy import VideoFileClip
+from tkinter import (
+    Tk, Label, Button, filedialog, messagebox, Frame, Entry,
+    Canvas, Toplevel, StringVar, END,
+    ttk, LEFT, RIGHT, Scale
+)
+from pillow_heif import register_heif_opener
+
+from LogicaFechas import OrganizadorFechas
+from LogicaRenombramiento import Renombramiento
+from LogicaFacial import Rostros, EXTENSIONES_IMAGEN, EXTENSIONES_VIDEO
+from EditorImagen import EditorImagen
+
+# Silenciar avisos internos de TensorFlow y FFmpeg/OpenCV antes de importarlos
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '2'
+os.environ['OPENCV_FFMPEG_LOGLEVEL'] = '-8'
+os.environ['OPENCV_LOG_LEVEL'] = 'OFF'
+
+# Soporte HEIC
+register_heif_opener()
+
+# Paleta de Colores
+COLOR_BG = "#202124"
+COLOR_SIDEBAR = "#2f3136"
+COLOR_CARD = "#202225"
+COLOR_SURFACE = "#40444b"
+COLOR_BTN_INACTIVE = "#36393f"
+COLOR_BTN_SEC = "#4f545c"
+COLOR_BTN_HOVER = "#585d66"
+COLOR_ACCENT = "#5865F2"
+COLOR_SUCCESS = "#3ba55c"
+COLOR_WARNING = "#faa61a"
+COLOR_DANGER = "#ed4245"
+COLOR_DANGER_ALT = "#f44336"
+COLOR_TEXT = "#ffffff"
+COLOR_TEXT_LIGHT = "#dcddde"
+COLOR_TEXT_SEC = "#b9bbbe"
+COLOR_TEXT_MUTED = "#8e8e93"
+COLOR_TEXT_DARK = "#555555"
+COLOR_BLACK = "#000000"
+
+# Fuentes
+FONT_MAIN = ("Segoe UI", 10)
+FONT_BOLD = ("Segoe UI", 11, "bold")
+FONT_LABELS = ("Arial", 12, "bold")
+FONT_DESC = ("Segoe UI", 8)
+FONT_TITLE = ("Segoe UI", 16, "bold")
+
+sistema = platform.system()
+
+def cargarIcono(ruta, tamano = (16, 16)):
+    if os.path.exists(ruta):
+        try:
+            with Image.open(ruta) as img:
+                imagen = img.resize(tamano, Image.Resampling.LANCZOS)
+                return ImageTk.PhotoImage(imagen)
+        except Exception as e:
+            print(f"Error cargando icono {ruta}: {e}")
+    return None
+
+def normalizarTexto(texto):
+    return " ".join(texto.lower().replace("_", " ").replace("-", " ").split())
+
+def ajusteBrilloColor(colorHex, factor):
+    try:
+        r, g, b = int(colorHex[1:3], 16), int(colorHex[3:5], 16), int(colorHex[5:7], 16)
+        r = min(255, int(r * factor))
+        g = min(255, int(g * factor))
+        b = min(255, int(b * factor))
+        return f"#{r:02x}{g:02x}{b:02x}"
+    except Exception as e:
+        print(f"Error ajustando color {colorHex}: {e}")
+        return colorHex
+
+def archivoiCloudDescargando(ruta):
+    if not os.path.exists(ruta): return False
+
+    directorio = os.path.dirname(ruta)
+    nombre = os.path.basename(ruta)
+    archivoiCloud = os.path.join(directorio, f".{nombre}.icloud")
+
+    if os.path.exists(archivoiCloud): return False
+
+    try: return os.path.getsize(ruta) > 0
+    except Exception as e:
+        print(f"Error archivando descargando {ruta}: {e}")
+        return False
+
+def formatearTiempo(segundos):
+    minutos = int(segundos // 60)
+    secs = int(segundos % 60)
+    return f"{minutos:02d}:{secs:02d}"
+
+def limpiarArchivosTempAntiguos():
+    try:
+        directorio_actual = os.getcwd()
+        for archivo in os.listdir(directorio_actual):
+            if archivo.startswith(("temp_frame_", "temp_ref_")) and archivo.endswith(".jpg"):
+                try:
+                    os.remove(os.path.join(directorio_actual, archivo))
+                except Exception as e:
+                    print(f"No se pudo eliminar {archivo}: {e}")
+    except Exception as e:
+        print(f"Error en limpieza inicial: {e}")
+
+class Organizador:
+    def __init__(self):
+        self.ventana = Tk()
+        self.ventana.update_idletasks()
+
+        # Inicialización de Audio
+        try: pygame.mixer.init()
+        except Exception as error: print(f"No se pudo iniciar el audio: {error}")
+
+        # Inicialización de Archivos Importados
+        self.renombrar = Renombramiento(llamadaLog = print)
+        self.organizadorFechas = OrganizadorFechas()
+        self.modoClasificacion = "rostros"
+
+        # Funciones IA
+        self.ia = None
+        self.sugerenciaIA = StringVar(value = "IA Inactiva")
+        self.estadoCargaTexto = StringVar(value = "Esperando configuración...")
+        self.currentJobID = 0
+        self.iaLock = threading.Lock()
+        self.iaAnalizando = False
+        self.btnAccionIA = None
+        self.btnRecalcularIA = None
+        self.archivosTempActivos = set()
+        self.tempCleanupLock = threading.Lock()
+        limpiarArchivosTempAntiguos()
+
+        # Variables de inicio
+        self.lista = []
+        self.indiceActual = 0
+        self.etiquetaElemento = None
+        self.carpetaOrigen = ""
+        self.carpetaDestino = ""
+        self.carpetasDestino: dict[str, str] = {}
+        self.imagenValida = EXTENSIONES_IMAGEN
+        self.videoValido = EXTENSIONES_VIDEO
+        self.historialMovimientos = []
+        self.MAX_HISTORIAL = 50
+
+        # Variables Editables
+        self.btnModoRostros = None
+        self.btnModoFechas = None
+        self.btnDeshacer = None
+        self.lblHistorial = None
+        self.lblNombreArchivo = None
+        self.lblMetadatos = None
+        self.lblTituloMotor = None
+        self.barraCarga = None
+        self.entradaFiltro = None
+        self.frameImagen = None
+        self.lblContador = None
+        self.scrollFrame = None
+        self.canvas = None
+        self.ventanaScrollID = None
+
+        # Estado de reproducción inline
+        self.reproduciendoInline = False
+        self.videoPausado = False
+        self.videoSilenciado = False
+        self.arrastrandoBarra = False
+        self.audioListo = False
+        self.idAfterReproduccion = None
+        self.capVideoActual = None
+        self.clipMoviePy = None
+        self.detenerAudio = threading.Event()
+        self.archivoAudioTemp = None
+        self.framesAnimacion = []
+        self.duracionesAnimacion = []
+
+        # Variables de Video
+        self.duracionVideo = 0.0
+        self.fpsVideo = 30.0
+        self.tiempoInicioReloj = 0.0
+        self.tiempoBaseVideo = 0.0
+        self.ultimoFrameMostrado = -1
+        self.frameControlesVideo = None
+        self.barraProgresoVideo = None
+        self.btnPausaVideo = None
+        self.btnSilencioVideo = None
+        self.lblTiempoVideo = None
+
+        # Iconos pre cargados
+        self.iconoPlay = cargarIcono("iconos/play.png", (20, 20))
+        self.iconoPausa = cargarIcono("iconos/pausa.png", (20, 20))
+        self.iconoActivarAudio = cargarIcono("iconos/activarAudio.png", (20, 20))
+        self.iconoSilenciarAudio = cargarIcono("iconos/silenciarAudio.png", (20, 20))
+
+        # Configuraciones de Ventana Principal
+        self.ventana.title("Organizador de Archivos")
+        self.ventana.configure(bg = COLOR_BG)
+        self.ventana.resizable(True, True)
+        self.ventana.minsize(1100, 850)
+        self.ventana.protocol("WM_DELETE_WINDOW", self.cerrarAplicacion)
+
+        # Variables por Sistema Operativo
+        self.cursor = 'hand2' if sistema != 'Darwin' else 'pointinghand'
+        if sistema in ("Windows", "Darwin"): self.ventana.state("zoomed")
+        else: self.ventana.attributes("-zoomed", True)
+
+        # Estilos ttk (Scrollbar, Progressbar y TreeView)
+        estilo = ttk.Style()
+        estilo.theme_use('clam')
+        estilo.configure(
+            "Vertical.TScrollbar",
+            gripcount = 0,
+            background = COLOR_BTN_INACTIVE,
+            darkcolor = COLOR_BTN_INACTIVE,
+            lightcolor = COLOR_BTN_INACTIVE,
+            troughcolor = COLOR_SIDEBAR,
+            bordercolor = COLOR_SIDEBAR,
+            arrowcolor = COLOR_TEXT_MUTED,
+            width = 10
+        )
+        estilo.map("Vertical.TScrollbar", background = [("active", COLOR_ACCENT), ("pressed", COLOR_ACCENT)])
+        estilo.configure(
+            "green.Horizontal.TProgressbar",
+            troughcolor = COLOR_SURFACE,
+            background = COLOR_SUCCESS,
+            darkcolor = COLOR_SUCCESS,
+            lightcolor = COLOR_SUCCESS,
+            bordercolor = COLOR_SURFACE,
+            thickness = 8
+        )
+        estilo.configure(
+            "Lista.Treeview",
+            background = COLOR_SIDEBAR,
+            fieldbackground = COLOR_SIDEBAR,
+            foreground = COLOR_TEXT_LIGHT,
+            font = FONT_BOLD,
+            rowheight = 32,
+            borderwidth = 0
+        )
+        estilo.map("Lista.Treeview", background = [("selected", COLOR_ACCENT)], foreground = [("selected", COLOR_TEXT)])
+
+        self.setup_ui()
+        self.ventana.mainloop()
+
+    def setup_ui(self):
+        # PANEL IZQUIERDO
+        panelIzquierdo = Frame(self.ventana, bg = COLOR_SIDEBAR, width = 250)
+        panelIzquierdo.pack(side='left', fill='y')
+        panelIzquierdo.pack_propagate(False)
+
+        # CONFIGURACIÓN
+        Label(panelIzquierdo, text = "CONFIGURACIÓN", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(pady = (20, 5), anchor = "w", padx = 15)
+
+        self.crearBoton(contenedorPadre = panelIzquierdo, texto = "Origen", comando = self.seleccionarCarpeta, colorFondo = COLOR_ACCENT, rutaImagen = "iconos/carpetaIcono.png")
+        self.crearBoton(contenedorPadre = panelIzquierdo, texto = "Destino", comando = self.carpetaPrincipalDestino, colorFondo = COLOR_ACCENT, rutaImagen = "iconos/carpetaIcono.png")
+
+        # Separador
+        Frame(panelIzquierdo, bg = COLOR_SURFACE, height = 2).pack(fill = 'x', padx = 15, pady = 15)
+
+        # MODO DE ORGANIZACIÓN
+        Label(panelIzquierdo, text = "MODO DE ORGANIZACIÓN", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(pady = (10, 5), anchor = "w", padx = 15)
+
+        frameModo = Frame(panelIzquierdo, bg = COLOR_SIDEBAR)
+        frameModo.pack(fill = "x", padx = 15, pady = (0, 10))
+
+        self.btnModoRostros = self.crearBoton(
+            contenedorPadre = frameModo,
+            texto = "Rostros",
+            comando = lambda: self.cambiarModo("rostros"),
+            colorFondo = COLOR_ACCENT
+        )
+        self.btnModoRostros.pack(side = "left", fill = "x", expand = True, padx = (0, 3))
+
+        self.btnModoFechas = self.crearBoton(
+            contenedorPadre = frameModo,
+            texto = "Fechas",
+            comando = lambda: self.cambiarModo("fechas"),
+            colorFondo = COLOR_BTN_SEC
+        )
+        self.btnModoFechas.pack(side = "right", fill = "x", expand = True, padx = (3, 0))
+
+        # Separador
+        Frame(panelIzquierdo, bg = COLOR_SURFACE, height = 2).pack(fill = 'x', padx = 15, pady = 15)
+
+        # ACCIONES
+        Label(panelIzquierdo, text = "ACCIONES", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(pady = (5, 5), anchor = "w", padx = 15)
+
+        self.crearBoton(contenedorPadre = panelIzquierdo, texto = "Nueva Carpeta", comando = self.nuevaCarpetaPopup, colorFondo = COLOR_BTN_SEC, rutaImagen = "iconos/agregarIcono.png")
+        self.crearBoton(contenedorPadre = panelIzquierdo, texto = "Herramientas", comando = self.menuHerramientas, colorFondo = COLOR_WARNING, rutaImagen = "iconos/herramientasIcono.png")
+        self.btnDeshacer = self.crearBoton(
+            contenedorPadre = panelIzquierdo,
+            texto = "Deshacer Último",
+            comando = self.deshacerUltimoMovimiento,
+            colorFondo = COLOR_DANGER,
+            rutaImagen = "iconos/deshacer.png"
+        )
+        self.btnDeshacer.config(state = 'disabled')
+        self.lblHistorial = Label(panelIzquierdo, text = "0 movimientos", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_MUTED, font = FONT_MAIN)
+        self.lblHistorial.pack(anchor = "w", padx = 15, pady = (0, 5))
+
+        # Separador
+        Frame(panelIzquierdo, bg = COLOR_SURFACE, height = 2).pack(fill = 'x', padx = 15, pady = 15)
+
+        # ARCHIVO ACTUAL Y METADATOS
+        frameArchivoActual = Frame(panelIzquierdo, bg = COLOR_CARD, padx = 10, pady = 10)
+        frameArchivoActual.pack(side = 'bottom', fill = 'x', padx = 10, pady = 20)
+
+        Label(frameArchivoActual, text = "ARCHIVO ACTUAL", bg = COLOR_CARD, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(anchor = "w", pady = (0, 5))
+
+        self.lblNombreArchivo = Label(frameArchivoActual, text = "...", bg = COLOR_CARD, fg = COLOR_TEXT, font = FONT_MAIN, wraplength = 210, justify = "left")
+        self.lblNombreArchivo.pack(anchor = "w", pady = (0, 8))
+
+        self.lblMetadatos = Label(frameArchivoActual, text = "", bg = COLOR_CARD, fg = COLOR_TEXT_SEC, font = FONT_DESC, wraplength = 210, justify = "left")
+        self.lblMetadatos.pack(anchor = "w", pady = (0, 10))
+
+        btnEliminar = self.crearBoton(
+            contenedorPadre = frameArchivoActual,
+            texto = "Eliminar (Supr)",
+            comando = self.eliminarArchivoActual,
+            colorFondo = COLOR_DANGER,
+            rutaImagen = "iconos/eliminar.png",
+            tamanoImagen = (20, 20)
+        )
+        btnEliminar.pack(fill = 'x')
+
+        # PANEL CENTRAL
+        panelCentral = Frame(self.ventana, bg = COLOR_BG)
+        panelCentral.pack(side = 'left', fill = 'both', expand = True)
+
+        self.frameImagen = Frame(panelCentral, bg = COLOR_BG)
+        self.frameImagen.pack(fill = 'both', expand = True, padx = 20, pady = 20)
+        self.frameImagen.pack_propagate(False)
+
+        self.etiquetaElemento = Label(self.frameImagen, bg = COLOR_BLACK, text = "Sin Imagen Cargada", fg = COLOR_TEXT_DARK, font = FONT_TITLE)
+        self.etiquetaElemento.pack(fill='both', expand=True)
+
+        frameInferior = Frame(panelCentral, bg = COLOR_BG, pady = 20, height = 80)
+        frameInferior.pack(side = 'bottom', fill = 'x')
+        frameInferior.pack_propagate(False)
+
+        self.crearBoton(
+            contenedorPadre = frameInferior,
+            texto = "Anterior",
+            comando = self.elementoAnterior,
+            colorFondo = COLOR_SURFACE,
+            rutaImagen = "iconos/anterior.png",
+            tamanoImagen = (26, 26),
+            posicionImagen = "left",
+            expandir = True
+        ).pack(side = LEFT)
+
+        self.crearBoton(
+            contenedorPadre = frameInferior,
+            texto = "Siguiente",
+            comando = self.elementoSiguiente,
+            colorFondo = COLOR_SURFACE,
+            rutaImagen = "iconos/siguiente.png",
+            tamanoImagen = (26, 26),
+            posicionImagen = "right",
+            expandir = True
+        ).pack(side = RIGHT)
+
+        frameInfo = Frame(frameInferior, bg = COLOR_BG)
+        frameInfo.pack(side = LEFT, fill = 'both', expand = True)
+
+        self.lblContador = Label(frameInfo, text = "0 / 0", bg = COLOR_BG, fg = COLOR_TEXT, font = FONT_TITLE)
+        self.lblContador.pack(expand = True)
+
+        # PANEL DERECHO
+        panelDerecho = Frame(self.ventana, bg = COLOR_SIDEBAR, width = 340)
+        panelDerecho.pack(side = 'right', fill = 'y')
+        panelDerecho.pack_propagate(False)
+
+        # SECCIÓN IA
+        cardIA = Frame(panelDerecho, bg = COLOR_CARD, padx = 10, pady = 10)
+        cardIA.pack(fill = 'x', padx = 10, pady = 20)
+
+        self.lblTituloMotor = Label(cardIA, text = "MOTOR DE IA", bg = COLOR_CARD, fg = COLOR_TEXT_SEC, font = FONT_LABELS)
+        self.lblTituloMotor.pack(anchor = "w")
+
+        self.barraCarga = ttk.Progressbar(cardIA, orient = "horizontal", mode = "determinate", style = "green.Horizontal.TProgressbar")
+        self.barraCarga.pack(fill = 'x', pady = 5)
+        Label(cardIA, textvariable = self.estadoCargaTexto, bg = COLOR_CARD, fg = COLOR_TEXT_LIGHT, font = FONT_MAIN).pack(anchor = "w")
+
+        # Separador
+        Frame(cardIA, bg = COLOR_SURFACE, height = 2).pack(fill = 'x', padx = 15, pady = 15)
+
+        Label(cardIA, text = "SUGERENCIA:", bg = COLOR_CARD, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(anchor = "w")
+        Label(cardIA, textvariable = self.sugerenciaIA, bg = COLOR_CARD, fg = COLOR_SUCCESS, font = FONT_TITLE, wraplength = 290, justify = "left").pack(anchor = "w", pady = 2)
+
+        self.btnAccionIA = self.crearBoton(
+            contenedorPadre = cardIA,
+            texto = "Mover Aquí",
+            colorFondo = COLOR_ACCENT
+        )
+        self.btnAccionIA.pack_forget()
+
+        self.btnRecalcularIA = self.crearBoton(
+            contenedorPadre = cardIA,
+            texto = "Recalcular Memoria IA",
+            comando = self.recalcularMemoriaIA,
+            colorFondo = COLOR_DANGER_ALT
+        )
+        self.btnRecalcularIA.pack_forget()
+
+        # Separador
+        Frame(panelDerecho, bg = COLOR_SURFACE, height = 2).pack(fill = 'x', padx = 5, pady = 5)
+
+        # SECCIÓN DE CARPETAS Y BUSCADOR
+        Label(panelDerecho, text = "MOVER A:", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(pady = (10, 5), anchor = "w", padx = 15)
+
+        # BUSCADOR
+        self.entradaFiltro = self.crearBarraBusqueda(
+            contenedorPadre = panelDerecho,
+            alCambiar = self.aplicarFiltro,
+            textoPlaceholder = "Buscar Carpeta...",
+            colorFondoMarco = COLOR_SIDEBAR
+        )
+
+        # Lista desplazable de carpetas
+        frameLista = Frame(panelDerecho, bg = COLOR_SIDEBAR)
+        frameLista.pack(fill = "both", expand = True, padx = 5, pady = 5)
+
+        self.canvas = Canvas(frameLista, bg = COLOR_SIDEBAR, highlightthickness = 0)
+        scrollbar = ttk.Scrollbar(frameLista, orient = "vertical", command = self.canvas.yview, style = "Vertical.TScrollbar")
+        self.scrollFrame = Frame(self.canvas, bg = COLOR_SIDEBAR)
+
+        self.ventanaScrollID = self.canvas.create_window((0, 0), window = self.scrollFrame, anchor = "nw")
+        self.canvas.configure(yscrollcommand = scrollbar.set)
+
+        scrollbar.pack(side = "right", fill = "y")
+        self.canvas.pack(side = "left", fill = "both", expand = True)
+
+        self.scrollFrame.bind("<Configure>", self.actualizarRegionScroll)
+        self.canvas.bind("<Configure>", self.actualizarRegionScroll)
+        self.mouseScrollBind(self.canvas)
+
+        # Atajos Globales
+        def quitarFoco(event):
+            try:
+                elemento_actual = self.ventana.focus_get()
+                if not elemento_actual or elemento_actual.winfo_class() not in ('Entry', 'Text'):
+                    return
+                if event.widget.winfo_toplevel() == self.ventana and event.widget.winfo_class() not in ('Entry', 'Text'):
+                    self.ventana.after(10, self.ventana.focus_set)
+            except Exception as e:
+                print(f"Error al quitarFoco: {e}")
+                pass
+
+        def atajoDeshacer(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            if self.btnDeshacer['state'] == 'normal': self.deshacerUltimoMovimiento()
+
+        self.ventana.bind('<Control-z>', atajoDeshacer)
+        self.ventana.bind('<Control-Z>', atajoDeshacer)
+
+        if sistema == 'Darwin':
+            self.ventana.bind('<Command-z>', atajoDeshacer)
+            self.ventana.bind('<Command-Z>', atajoDeshacer)
+
+        def atajoAnterior(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            self.elementoAnterior()
+
+        def atajoSiguiente(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            self.elementoSiguiente()
+
+        self.ventana.bind('<Left>', atajoAnterior)
+        self.ventana.bind('<Right>', atajoSiguiente)
+
+        def atajoEliminar(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'):
+                return
+            self.eliminarArchivoActual()
+
+        self.ventana.bind('<Delete>', atajoEliminar)
+        self.ventana.bind('<BackSpace>', atajoEliminar)
+
+        self.ventana.bind_all("<Button-1>", quitarFoco)
+
+    def crearBoton(self, contenedorPadre, texto = '', comando = None, colorFondo = COLOR_BTN_INACTIVE, rutaImagen = None, tamanoImagen = (24, 24), relleno = (20, 12), expandir = True, posicionImagen = 'left'):
+        boton = Button(
+            contenedorPadre,
+            text = texto,
+            command = comando,
+            bg = colorFondo,
+            fg = COLOR_TEXT,
+            font = FONT_BOLD,
+            bd = 0,
+            padx = relleno[0],
+            pady = relleno[1],
+            cursor = self.cursor,
+            activebackground = colorFondo,
+            activeforeground = COLOR_TEXT
+        )
+
+        boton.colorBase = colorFondo
+
+        foto = cargarIcono(rutaImagen, tamanoImagen) if rutaImagen else None
+        if foto:
+            boton.config(image = foto, compound = posicionImagen if texto else "center")
+            boton.image = foto
+
+        if expandir: boton.pack(fill = 'x', padx = 15, pady = 5)
+        else: boton.pack(side = 'left', padx = 5, pady = 5)
+
+        boton.bind("<Enter>", lambda evento: boton.config(bg = ajusteBrilloColor(boton.colorBase, 1.2)))
+        boton.bind("<Leave>", lambda evento: boton.config(bg = boton.colorBase))
+
+        return boton
+
+    def crearBarraBusqueda(self, contenedorPadre, alCambiar, textoPlaceholder = "Buscar...", colorFondoMarco = COLOR_SIDEBAR, margenX = 15, margenY = (0, 10)):
+        marcoFiltro = Frame(contenedorPadre, bg = colorFondoMarco)
+        marcoFiltro.pack(fill = "x", padx = margenX, pady = margenY)
+
+        contenedorEntrada = Frame(marcoFiltro, bg = COLOR_SURFACE)
+        contenedorEntrada.pack(side = "left", fill = "x", expand = True, padx = (0, 6))
+
+        variableTexto = StringVar()
+        entrada = Entry(
+            contenedorEntrada,
+            textvariable = variableTexto,
+            bg = COLOR_SURFACE,
+            fg = COLOR_TEXT_MUTED,
+            font = FONT_MAIN,
+            bd = 0,
+            insertbackground = COLOR_TEXT,
+            relief = "flat"
+        )
+        entrada.pack(fill = "x", expand = True, padx = 10, ipady = 5)
+        entrada.insert(0, textoPlaceholder)
+
+        def alEntrar(_event):
+            if entrada.get() == textoPlaceholder:
+                entrada.delete(0, END)
+                entrada.config(fg = COLOR_TEXT)
+
+        def alSalir(_event):
+            if entrada.get() == "":
+                entrada.insert(0, textoPlaceholder)
+                entrada.config(fg = COLOR_TEXT_MUTED)
+
+        def limpiar():
+            entrada.delete(0, END)
+            entrada.config(fg = COLOR_TEXT)
+            entrada.focus()
+
+        def notificarCambio(*_args):
+            texto = variableTexto.get().lower().strip()
+            if texto == textoPlaceholder.lower():
+                texto = ""
+            alCambiar(texto)
+
+        entrada.bind("<FocusIn>", alEntrar)
+        entrada.bind("<FocusOut>", alSalir)
+        variableTexto.trace_add("write", notificarCambio)
+
+        btnLimpiar = self.crearBoton(
+            contenedorPadre = marcoFiltro,
+            comando = limpiar,
+            colorFondo = colorFondoMarco,
+            rutaImagen = "iconos/cerrar.png",
+            expandir = True
+        )
+        btnLimpiar.pack(side = "right")
+        btnLimpiar.bind("<Enter>", lambda _e: btnLimpiar.config(fg = COLOR_TEXT))
+        btnLimpiar.bind("<Leave>", lambda _e: btnLimpiar.config(fg = COLOR_TEXT_MUTED))
+
+        return entrada
+
+    def actualizarRegionScroll(self, _evento = None):
+        anchoCanvas = self.canvas.winfo_width()
+        anchoContenido = self.scrollFrame.winfo_reqwidth()
+        self.canvas.itemconfig(self.ventanaScrollID, width = max(anchoCanvas, anchoContenido))
+        self.canvas.configure(scrollregion = self.canvas.bbox("all"))
+
+    def mouseScrollBind(self, widget):
+        widget.bind("<MouseWheel>", self.scrollMouse)
+        widget.bind("<Button-4>", self.scrollMouse)
+        widget.bind("<Button-5>", self.scrollMouse)
+        widget.bind("<Shift-MouseWheel>", self.scrollHorizontal)
+        widget.bind("<Shift-Button-4>", self.scrollHorizontal)
+        widget.bind("<Shift-Button-5>", self.scrollHorizontal)
+
+    def scrollMouse(self, event):
+        if event.num == 4 or event.delta > 0:
+            self.canvas.yview_scroll(-1, "units")
+        elif event.num == 5 or event.delta < 0:
+            self.canvas.yview_scroll(1, "units")
+
+    def scrollHorizontal(self, evento):
+        if evento.num == 4 or evento.delta > 0:
+            self.canvas.xview_scroll(-1, "units")
+        elif evento.num == 5 or evento.delta < 0:
+            self.canvas.xview_scroll(1, "units")
+
+    def cambiarModo(self, nuevoModo):
+        if self.modoClasificacion == nuevoModo: return
+
+        self.modoClasificacion = nuevoModo
+
+        if nuevoModo == "rostros":
+            self.btnModoRostros.colorBase = COLOR_ACCENT
+            self.btnModoRostros.config(bg = COLOR_ACCENT, fg = COLOR_TEXT, activebackground = COLOR_ACCENT, activeforeground = COLOR_TEXT)
+            self.btnModoFechas.colorBase = COLOR_BTN_INACTIVE
+            self.btnModoFechas.config(bg = COLOR_BTN_INACTIVE, fg = COLOR_TEXT_SEC, activebackground = COLOR_BTN_INACTIVE, activeforeground = COLOR_TEXT_SEC)
+            self.lblTituloMotor.config(text = "MOTOR DE IA")
+        else:
+            self.btnModoFechas.colorBase = COLOR_ACCENT
+            self.btnModoFechas.config(bg = COLOR_ACCENT, fg = COLOR_TEXT, activebackground = COLOR_ACCENT, activeforeground = COLOR_TEXT)
+            self.btnModoRostros.colorBase = COLOR_BTN_INACTIVE
+            self.btnModoRostros.config(bg = COLOR_BTN_INACTIVE, fg = COLOR_TEXT_SEC, activebackground = COLOR_BTN_INACTIVE, activeforeground = COLOR_TEXT_SEC)
+            self.lblTituloMotor.config(text = "METADATOS DE FECHA")
+            self.btnRecalcularIA.pack_forget()
+
+        self.cargarCarpetasDestino()
+
+        if self.lista:
+            self.currentJobID += 1
+            jobId = self.currentJobID
+            self.sugerenciaIA.set("Analizando...")
+            threading.Thread(
+                target=self.predecirActual,
+                args=(self.lista[self.indiceActual], jobId),
+                daemon=True
+            ).start()
+
+    def cargarMetadatosAsync(self, rutaArchivo, esVideo, jobId):
+        def tarea():
+            _, _, _, datos = self.organizadorFechas.analizarArchivo(rutaArchivo, esVideo)
+            if jobId == self.currentJobID:
+                self.ventana.after(0, lambda: self.actualizarPanelMetadatos(datos))
+
+        threading.Thread(target = tarea, daemon = True).start()
+
+    def actualizarPanelMetadatos(self, datos):
+        fechaTxt = datos["fecha"].strftime("%d/%m/%Y %H:%M") if datos.get("fecha") else "Sin fecha"
+        texto = (
+            f"Fecha: {fechaTxt} ({datos.get('origenFecha', '-')})\n"
+            f"Ubicación: {datos.get('ubicación', 'Sin ubicación')}\n"
+            f"Dispositivo: {datos.get('dispositivo', 'Desconocido')}\n"
+            f"Resolución: {datos.get('resolución', '-')}"
+        )
+        self.lblMetadatos.config(text=texto)
+
+    def cargarCarpetasDestino(self):
+        if not self.carpetaDestino or not os.path.exists(self.carpetaDestino):
+            return
+
+        self.carpetasDestino = {}
+
+        for carpeta in sorted(os.listdir(self.carpetaDestino)):
+            rutaNivel1 = os.path.join(self.carpetaDestino, carpeta)
+            if not os.path.isdir(rutaNivel1): continue
+
+            if self.modoClasificacion == "fechas":
+                subcarpetas = [
+                    sub for sub in sorted(os.listdir(rutaNivel1))
+                    if os.path.isdir(os.path.join(rutaNivel1, sub))
+                ]
+                if subcarpetas:
+                    for sub in subcarpetas:
+                        clave = f"{carpeta} / {sub}"
+                        self.carpetasDestino[clave] = os.path.join(rutaNivel1, sub)
+                else:
+                    self.carpetasDestino[carpeta] = rutaNivel1
+            else:
+                self.carpetasDestino[carpeta] = rutaNivel1
+
+        self.actualizarBotones()
+
+    def actualizarBotones(self):
+        for widget in self.scrollFrame.winfo_children(): widget.destroy()
+
+        if not self.carpetasDestino:
+            Label(self.scrollFrame, text = "No hay subcarpetas", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_MUTED).pack(pady = 10)
+            self.actualizarRegionScroll()
+            return
+
+        self.mouseScrollBind(self.scrollFrame)
+
+        for carpeta in sorted(self.carpetasDestino.keys()):
+            btnCarpeta = self.crearBoton(
+                self.scrollFrame,
+                f"  {carpeta}",
+                comando = lambda c = carpeta: self.clasificar(c),
+                rutaImagen = "iconos/carpetaIcono.png"
+            )
+            btnCarpeta.config(anchor = "w", padx = 8, pady = 6)
+            btnCarpeta.pack(fill = 'x', padx = 2, pady = 1)
+
+            btnCarpeta.bind("<Button-3>", lambda e, c = carpeta: self.mostrarVistaPrevia(c))
+            btnCarpeta.bind("<Button-2>", lambda e, c = carpeta: self.mostrarVistaPrevia(c))
+            self.mouseScrollBind(btnCarpeta)
+
+            def onEnter(_e, btn = btnCarpeta):
+                btn.config(bg = COLOR_ACCENT, fg = COLOR_TEXT)
+
+            def onLeave(_e, btn = btnCarpeta):
+                btn.config(bg = COLOR_BTN_INACTIVE, fg = COLOR_TEXT_LIGHT)
+
+            btnCarpeta.bind("<Enter>", onEnter, add = '+')
+            btnCarpeta.bind("<Leave>", onLeave, add = '+')
+
+        self.actualizarRegionScroll()
+
+    def mostrarVistaPrevia(self, nombreCarpeta):
+        rutaCarpeta = self.carpetasDestino[nombreCarpeta]
+
+        archivosImagen = [
+            os.path.join(rutaCarpeta, f) for f in os.listdir(rutaCarpeta)
+            if f.lower().endswith(self.imagenValida) and not f.startswith("._")
+        ]
+
+        if not archivosImagen:
+            messagebox.showinfo("Vista Previa", f"La carpeta '{nombreCarpeta}' no tiene imágenes aún.")
+            return
+
+        rutasActuales = []
+        if self.ia and hasattr(self.ia, "obtenerRutasReferencias"):
+            rutasActuales = list(self.ia.obtenerRutasReferencias(nombreCarpeta))[:5]
+
+        for ruta in archivosImagen:
+            if len(rutasActuales) >= 5: break
+            if ruta not in rutasActuales: rutasActuales.append(ruta)
+
+        vistaPrevia = Toplevel(self.ventana)
+        vistaPrevia.title(f"Referencias de {nombreCarpeta}")
+        vistaPrevia.configure(bg=COLOR_BG)
+        vistaPrevia.transient(self.ventana)
+        vistaPrevia.grab_set()
+        vistaPrevia.focus_force()
+        vistaPrevia.resizable(False, False)
+        vistaPrevia.bind('<Escape>', lambda e: vistaPrevia.destroy())
+
+        Label(vistaPrevia, text = f"Referencias activas de {nombreCarpeta}", bg = COLOR_BG, fg = COLOR_TEXT, font = FONT_TITLE).pack(pady = (12, 6), padx = 15)
+
+        galeriaFrame = Frame(vistaPrevia, bg = COLOR_BG)
+        galeriaFrame.pack(pady = 10, padx = 10)
+
+        listaFotos: list[ImageTk.PhotoImage | None] = [None] * len(rutasActuales)
+        setattr(vistaPrevia, "listaFotos", listaFotos)
+        etiquetasImagen = []
+
+        def cargarMiniatura(rutaImagen):
+            with Image.open(rutaImagen) as imgOpen:
+                imgRgb = imgOpen.convert('RGB') if imgOpen.mode != 'RGB' else imgOpen.copy()
+                imgRgb.thumbnail((220, 220), Image.Resampling.LANCZOS)
+                return ImageTk.PhotoImage(imgRgb)
+
+        def cambiarImagen(indice):
+            nuevaRuta = filedialog.askopenfilename(
+                parent = vistaPrevia,
+                initialdir = rutaCarpeta,
+                title = f"Seleccionar nueva imagen para posición {indice + 1}",
+                filetypes = [("Imágenes", "*.jpg *.jpeg *.png *.webp")]
+            )
+            if not nuevaRuta: return
+
+            try:
+                fotoNueva = cargarMiniatura(nuevaRuta)
+                rutasActuales[indice] = nuevaRuta
+                vistaPrevia.listaFotos[indice] = fotoNueva
+                etiquetasImagen[indice].config(image = fotoNueva, text = "")
+                btnGuardar.config(state = "active", bg = COLOR_SUCCESS, text = "Guardar Cambios y Reentrenar IA")
+            except Exception as e:
+                print(f"Error - No se pudo cargar la nueva imagen de referencia: {e}")
+                messagebox.showerror("Error", "No se pudo cargar la imagen", parent = vistaPrevia)
+
+        for i, imgPath in enumerate(rutasActuales):
+            tarjeta = Frame(galeriaFrame, bg = COLOR_SIDEBAR, padx = 6, pady = 6)
+            tarjeta.pack(side = 'left', padx = 6, fill = 'y')
+            lblImg = Label(tarjeta, bg = COLOR_BLACK, width = 220, height = 220)
+
+            try:
+                foto = cargarMiniatura(imgPath)
+                vistaPrevia.listaFotos[i] = foto
+                lblImg.config(image = foto, width = 0, height = 0)
+            except Exception as error:
+                print(f"Error - {error}")
+                lblImg.config(text = f"Error al cargar la vista previa", fg = COLOR_DANGER, width = 25, height = 12)
+
+            lblImg.pack(pady = (0, 6))
+            etiquetasImagen.append(lblImg)
+
+            self.crearBoton(
+                contenedorPadre = tarjeta,
+                texto = "Cambiar",
+                comando = lambda idx = i: cambiarImagen(idx),
+                colorFondo = COLOR_BTN_SEC,
+                expandir = True
+            )
+
+        def guardarYReentrenar():
+            if not self.ia:
+                messagebox.showwarning("Atención", "El motor de IA no está activo.", parent = vistaPrevia)
+                return
+
+            btnGuardar.config(text = "Reentrenando...", state = "disabled", bg = COLOR_WARNING)
+            self.ventana.update_idletasks()
+
+            def hiloTrabajo():
+                totalCargadas = self.ia.reentrenarCarpeta(nombreCarpeta, rutasActuales)
+                self.ventana.after(0, lambda: [
+                    messagebox.showinfo(
+                        "Éxito",
+                        f"Memoria de {nombreCarpeta} actualizada con {totalCargadas} rostro(s) válido(s)."
+                    ),
+                    vistaPrevia.destroy()
+                ])
+
+            threading.Thread(target = hiloTrabajo, daemon = True).start()
+
+        marcoBoton = Frame(vistaPrevia, bg = COLOR_BG)
+        marcoBoton.pack(fill = 'x', pady = (6, 14))
+
+        btnGuardar = self.crearBoton(
+            contenedorPadre = marcoBoton,
+            texto = "Cambiar Referencias",
+            comando = guardarYReentrenar,
+            colorFondo = COLOR_ACCENT,
+            rutaImagen = "iconos/cambio.png",
+            tamanoImagen = (16, 16),
+            relleno = (12, 8),
+            expandir = False
+        )
+        btnGuardar.pack_forget()
+        btnGuardar.config(state = "disabled")
+        btnGuardar.pack(anchor = "center", pady = 5)
+
+        vistaPrevia.update_idletasks()
+        anchoPop = vistaPrevia.winfo_width()
+        altoPop = vistaPrevia.winfo_height()
+        posicionX = self.ventana.winfo_screenwidth() // 2 - anchoPop // 2
+        posicionY = self.ventana.winfo_screenheight() // 2 - altoPop // 2
+        vistaPrevia.geometry(f"+{posicionX}+{posicionY}")
+
+    def recalcularMemoriaIA(self):
+        if not self.ia: return
+
+        confirmacion = messagebox.askyesno(
+            "Recalcular Memoria",
+            "¿Deseas borrar la memoria actual y recalcular todas las referencias desde cero?"
+        )
+
+        if confirmacion:
+            if os.path.exists(self.ia.archivoCache):
+                try: os.remove(self.ia.archivoCache)
+                except Exception as error:
+                    print(f"Error borrando cache: {error}")
+
+            self.ia.listaConocidos.clear()
+            if hasattr(self.ia, "rutasReferencias"): self.ia.rutasReferencias.clear()
+            self.estadoCargaTexto.set("Recalculando Motor IA")
+            self.ia.cargarReferenciasAsync()
+
+    def actualizarBarraIA(self, actual, total, texto = ""):
+        if actual == -1:
+            self.barraCarga.config(mode = 'indeterminate')
+            self.barraCarga.start(10)
+            self.estadoCargaTexto.set("Cargando Motor RetinaFace (Espere)...")
+        else:
+            self.barraCarga.stop()
+            self.barraCarga.config(mode = 'determinate')
+            if total > 0:
+                porcentaje = (actual / total) * 100
+                self.barraCarga['value'] = porcentaje
+                self.estadoCargaTexto.set(f"{texto} ({actual}/{total})")
+            if actual >= total:
+                self.barraCarga['value'] = 100
+                self.estadoCargaTexto.set("IA Activa y Lista")
+                if self.lista and self.modoClasificacion == "rostros":
+                    self.sugerenciaIA.set("Re-Analizando...")
+                    self.currentJobID += 1
+                    threading.Thread(
+                        target = self.predecirActual,
+                        args = (self.lista[self.indiceActual], self.currentJobID),
+                        daemon = True
+                    ).start()
+        self.ventana.update_idletasks()
+
+    def aplicarFiltro(self, textoBusqueda = ""):
+        if not hasattr(self, 'scrollFrame') or not hasattr(self, 'carpetasDestino'): return
+
+        busquedaLimpia = normalizarTexto(textoBusqueda)
+        hayResultados = False
+
+        for widget in self.scrollFrame.winfo_children():
+            if isinstance(widget, Label): widget.destroy()
+            elif isinstance(widget, Button): widget.pack_forget()
+
+        for widget in self.scrollFrame.winfo_children():
+            if isinstance(widget, Button):
+                if busquedaLimpia in normalizarTexto(widget.cget("text")):
+                    widget.pack(fill = 'x', padx = 2, pady = 1)
+                    hayResultados = True
+
+        if not hayResultados and self.carpetasDestino and busquedaLimpia:
+            Label(self.scrollFrame, text = f"No se encontró: {textoBusqueda}", bg = COLOR_SIDEBAR, fg = COLOR_WARNING, font = FONT_BOLD).pack(pady = 20)
+
+        self.actualizarRegionScroll()
+
+    def seleccionarCarpeta(self):
+        self.carpetaOrigen = filedialog.askdirectory(title = 'Seleccione Carpeta Origen')
+        self.cargarElementos()
+
+    def carpetaPrincipalDestino(self):
+        self.carpetaDestino = filedialog.askdirectory(title = 'Seleccione Carpeta Destino')
+        if not self.carpetaDestino: return
+        self.barraCarga['value'] = 0
+        self.estadoCargaTexto.set("Iniciando Motor IA...")
+        self.ia = Rostros(self.carpetaDestino, llamadaLog = print, progreso = self.actualizarBarraIA)
+        self.ia.cargarReferenciasAsync()
+        self.cargarCarpetasDestino()
+
+    def cargarElementos(self):
+        if not self.carpetaOrigen: return
+        try:
+            self.lista = [
+                os.path.join(self.carpetaOrigen, f) for f in os.listdir(self.carpetaOrigen)
+                if f.lower().endswith(self.imagenValida + self.videoValido) and not f.startswith('._')
+            ]
+        except Exception as e:
+            print(f"Error - No se pudo leer la carpeta: {e}")
+            messagebox.showerror("Error", f"No se pudo leer la carpeta de Origen")
+            return
+
+        if not self.lista: messagebox.showerror('Info', 'Carpeta vacía de multimedia.')
+        else:
+            self.indiceActual = 0
+            self.mostrarContenido()
+
+    def crearControlesVideo(self):
+        self.frameControlesVideo = Frame(self.frameImagen, bg = COLOR_CARD, pady = 6, padx = 10)
+        self.frameControlesVideo.place(relx = 0.5, rely = 0.98, anchor = "s", relwidth = 0.95)
+
+        self.btnPausaVideo = self.crearBoton(
+            contenedorPadre = self.frameControlesVideo,
+            comando = self.alternarPausaVideo,
+            colorFondo = COLOR_CARD,
+            rutaImagen = "iconos/pausa.png",
+            tamanoImagen = (20, 20),
+            relleno = (8, 8),
+            expandir = False
+        )
+        self.btnPausaVideo.pack(side = "left", padx = (0, 8))
+
+        iconoAudioInicial = "iconos/activarAudio.png" if self.videoSilenciado else "iconos/silenciarAudio.png"
+        self.btnSilencioVideo = self.crearBoton(
+            contenedorPadre = self.frameControlesVideo,
+            comando = self.alternarSilencioVideo,
+            colorFondo = COLOR_CARD,
+            rutaImagen = iconoAudioInicial,
+            tamanoImagen = (20, 20),
+            relleno = (8, 8),
+            expandir = False
+        )
+        self.btnSilencioVideo.pack(side = "left", padx = (0, 10))
+
+        self.barraProgresoVideo = Scale(
+            self.frameControlesVideo,
+            from_ = 0,
+            to = max(1.0, self.duracionVideo),
+            resolution = 0.1,
+            orient = "horizontal",
+            showvalue = False,
+            bg = COLOR_CARD,
+            fg = COLOR_TEXT,
+            troughcolor = COLOR_SURFACE,
+            highlightthickness = 0,
+            bd = 0,
+            activebackground = COLOR_ACCENT
+        )
+        self.barraProgresoVideo.pack(side = "left", fill = "x", expand = True, padx = 10)
+
+        self.barraProgresoVideo.bind("<ButtonPress-1>", lambda _e: setattr(self, "arrastrandoBarra", True))
+        self.barraProgresoVideo.bind("<ButtonRelease-1>", self.soltarBarraVideo)
+
+        self.lblTiempoVideo = Label(
+            self.frameControlesVideo,
+            text = "00:00 / 00:00",
+            bg = COLOR_CARD,
+            fg = COLOR_TEXT_LIGHT,
+            font = FONT_MAIN
+        )
+        self.lblTiempoVideo.pack(side = "right", padx = (10, 0))
+
+    def obtenerTiempoActualVideo(self):
+        if self.videoPausado:
+            return self.tiempoBaseVideo
+        return self.tiempoBaseVideo + (time.perf_counter() - self.tiempoInicioReloj)
+
+    def alternarPausaVideo(self, _event = None):
+        if not self.reproduciendoInline or not self.capVideoActual: return
+
+        if not self.videoPausado:
+            self.tiempoBaseVideo = self.obtenerTiempoActualVideo()
+            self.videoPausado = True
+            if self.btnPausaVideo:
+                self.btnPausaVideo.config(image = self.iconoPlay)
+            if self.audioListo:
+                try: pygame.mixer.music.pause()
+                except Exception: pass
+        else:
+            self.tiempoInicioReloj = time.perf_counter()
+            self.videoPausado = False
+            if self.btnPausaVideo:
+                self.btnPausaVideo.config(image = self.iconoPausa)
+            if self.audioListo:
+                try: pygame.mixer.music.unpause()
+                except Exception: pass
+
+    def alternarSilencioVideo(self, _event = None):
+        self.videoSilenciado = not self.videoSilenciado
+        volumen = 0.0 if self.videoSilenciado else 1.0
+        try: pygame.mixer.music.set_volume(volumen)
+        except Exception: pass
+
+        if self.btnSilencioVideo:
+            imagen = self.iconoActivarAudio if self.videoSilenciado else self.iconoSilenciarAudio
+            self.btnSilencioVideo.config(image = imagen)
+
+    def soltarBarraVideo(self, _event):
+        self.arrastrandoBarra = False
+        nuevoSegundo = float(self.barraProgresoVideo.get())
+        self.saltarTiempoVideo(nuevoSegundo)
+
+    def saltarTiempoVideo(self, segundoObjetivo):
+        if not self.capVideoActual: return
+
+        segundoObjetivo = max(0.0, min(segundoObjetivo, self.duracionVideo))
+        frameObjetivo = int(segundoObjetivo * self.fpsVideo)
+
+        self.capVideoActual.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
+        self.tiempoBaseVideo = segundoObjetivo
+        self.tiempoInicioReloj = time.perf_counter()
+        self.ultimoFrameMostrado = -1
+
+        if self.audioListo:
+            try:
+                pygame.mixer.music.play(start = segundoObjetivo)
+                pygame.mixer.music.set_volume(0.0 if self.videoSilenciado else 1.0)
+                if self.videoPausado: pygame.mixer.music.pause()
+            except Exception:
+                pass
+
+    def mostrarContenido(self):
+        self.detenerReproduccionInline()
+        if not self.lista: return
+
+        self.currentJobID += 1
+        jobID = self.currentJobID
+        contenido = self.lista[self.indiceActual]
+        ext = os.path.splitext(contenido)[1].lower()
+        nombreArchivo = os.path.basename(contenido)
+
+        def atajoRecorte(event=None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'):
+                return
+            if ext in self.imagenValida:
+                self.abrirEditor(contenido)
+            elif ext in self.videoValido:
+                self.abrirEditorVideo(contenido)
+
+        def atajoReproducir(event=None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'):
+                return
+            self.alternarPausaVideo()
+
+        def atajoSilencio(event=None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'):
+                return
+            self.alternarSilencioVideo()
+
+        self.ventana.unbind('<r>')
+        self.ventana.unbind('<R>')
+        self.ventana.unbind('<space>')
+        self.ventana.unbind('<m>')
+        self.ventana.unbind('<M>')
+
+        if not archivoiCloudDescargando(contenido):
+            self.etiquetaElemento.config(
+                image = "",
+                text = f"Archivo descargándose desde iCloud\n\n{nombreArchivo}\n\nEspera un momento...",
+                compound = "none",
+                fg = COLOR_TEXT_SEC
+            )
+            self.lblContador.config(text = f"{self.indiceActual + 1} / {len(self.lista)}")
+            self.lblNombreArchivo.config(text = f"{nombreArchivo} (descargando...)")
+            self.ventana.after(2000, self.mostrarContenido)
+            return
+
+        self.ventana.bind('<r>', atajoRecorte)
+        self.ventana.bind('<R>', atajoRecorte)
+        if ext in self.videoValido:
+            self.ventana.bind('<space>', atajoReproducir)
+            self.ventana.bind('<m>', atajoSilencio)
+            self.ventana.bind('<M>', atajoSilencio)
+
+        self.lblContador.config(text = f"{self.indiceActual + 1} / {len(self.lista)}")
+        self.lblNombreArchivo.config(text = nombreArchivo)
+
+        esVideoActual = ext in self.videoValido
+        if ext in self.imagenValida or esVideoActual:
+            self.cargarMetadatosAsync(contenido, esVideoActual, jobID)
+        else:
+            self.lblMetadatos.config(text = "Sin metadatos multimedia")
+
+        self.ventana.update_idletasks()
+
+        anchoFrame = self.frameImagen.winfo_width()
+        altoFrame = self.frameImagen.winfo_height()
+        if anchoFrame < 50: anchoFrame = 800
+        if altoFrame < 50: altoFrame = 600
+
+        for widget in self.frameImagen.winfo_children():
+            if isinstance(widget, Button): widget.destroy()
+
+        if ext in self.imagenValida:
+            try:
+                with Image.open(contenido) as img:
+                    esAnimada = getattr(img, "is_animated", False) and getattr(img, "n_frames", 1) > 1
+
+                    if esAnimada:
+                        self.framesAnimacion = []
+                        self.duracionesAnimacion = []
+
+                        for frame in ImageSequence.Iterator(img):
+                            frameCopia = frame.convert('RGB')
+                            frameCopia.thumbnail((anchoFrame, altoFrame), Image.Resampling.LANCZOS)
+                            self.framesAnimacion.append(ImageTk.PhotoImage(frameCopia))
+                            duracion = frame.info.get('duration', 80)
+                            self.duracionesAnimacion.append(max(20, duracion))
+
+                        self.reproduciendoInline = True
+                        self.reproducirAnimacionInline(0)
+                    else:
+                        imgEstatica = img.convert('RGB') if img.mode != 'RGB' else img.copy()
+                        imgEstatica.thumbnail((anchoFrame, altoFrame), Image.Resampling.LANCZOS)
+                        foto = ImageTk.PhotoImage(imgEstatica)
+                        self.etiquetaElemento.config(image = foto, text = "", compound = "none")
+                        self.etiquetaElemento.image = foto
+
+                btnEdit = self.crearBoton(
+                    contenedorPadre = self.frameImagen,
+                    texto = "Recortar Imagen (R)",
+                    comando = lambda: self.abrirEditor(contenido),
+                    colorFondo = COLOR_SURFACE,
+                    rutaImagen = "iconos/recortarIcono.png"
+                )
+                btnEdit.place(relx=0.95, rely=0.05, anchor="ne")
+            except Exception as error:
+                print(f"No se pudo cargar la imagen: {error}")
+                self.etiquetaElemento.config(
+                    image = "",
+                    text = f"No se pudo cargar la imagen",
+                    compound = "none",
+                    fg = COLOR_DANGER
+                )
+
+        elif ext in self.videoValido:
+            self.iniciarVideoInline(contenido, anchoFrame, altoFrame)
+
+            btnCrop = self.crearBoton(
+                contenedorPadre = self.frameImagen,
+                texto = "Recortar Video (R)",
+                comando = lambda: self.abrirEditorVideo(contenido),
+                colorFondo = COLOR_SURFACE,
+                rutaImagen = "iconos/recortarIcono.png"
+            )
+            btnCrop.place(relx=0.95, rely=0.05, anchor="ne")
+
+        else:
+            self.ventana.unbind('<r>')
+            self.ventana.unbind('<R>')
+
+            mostrarTexto = f"Este archivo es un {ext.upper()}"
+            rutaIcono = "iconos/txt.png"
+
+            if ext == '.pdf':
+                mostrarTexto = "Este archivo es un PDF"
+                rutaIcono = "iconos/pdf.png"
+            elif ext in ('.xls', '.xlsx', '.csv'):
+                mostrarTexto = "Este archivo es un EXCEL"
+                rutaIcono = "iconos/excel.png"
+
+            foto_doc = cargarIcono(rutaIcono, (120, 120))
+            if foto_doc:
+                self.etiquetaElemento.config(
+                    image = foto_doc,
+                    text = f"{mostrarTexto}\n\n{nombreArchivo}",
+                    compound = "top",
+                    font = FONT_BOLD,
+                    fg = COLOR_TEXT_SEC
+                )
+                self.etiquetaElemento.image = foto_doc
+            else:
+                self.etiquetaElemento.config(
+                    image = "",
+                    text = f"{mostrarTexto}\n\n{nombreArchivo}",
+                    compound = "none",
+                    font = FONT_BOLD,
+                    fg = COLOR_TEXT_SEC
+                )
+
+        self.btnAccionIA.pack_forget()
+
+        if self.modoClasificacion == "fechas" or self.ia:
+            self.sugerenciaIA.set("Analizando...")
+
+            def iniciarAnalisisDelay():
+                time.sleep(0.15 if self.modoClasificacion == "fechas" else 0.3)
+                if jobID == self.currentJobID:
+                    threading.Thread(
+                        target = self.predecirActual,
+                        args = (contenido, jobID),
+                        daemon = True
+                    ).start()
+
+            threading.Thread(target = iniciarAnalisisDelay, daemon = True).start()
+        else:
+            self.sugerenciaIA.set("IA Inactiva")
+
+    def abrirEditor(self, rutaImagen):
+        if not os.path.exists(rutaImagen):
+            messagebox.showerror("Error", f"El archivo no existe:\n{rutaImagen}")
+            return
+
+        ext = os.path.splitext(rutaImagen)[1].lower()
+        if ext in self.videoValido:
+            messagebox.showerror("Error", "Este es un archivo de video, no una imagen.")
+            return
+
+        if not archivoiCloudDescargando(rutaImagen):
+            messagebox.showwarning(
+                "Descargando",
+                "El archivo aún se está descargando desde iCloud.\nEspera a que termine la descarga e intenta de nuevo."
+            )
+            return
+
+        try:
+            with Image.open(rutaImagen) as imagenPrueba:
+                width, height = imagenPrueba.size
+            if width == 0 or height == 0:
+                raise ValueError("La imagen no tiene dimensiones válidas")
+        except Exception as e:
+            print(f"Error - No se puede abrir la imagen: {e}")
+            messagebox.showerror("Error", f"No se puede abrir la imagen")
+            return
+
+        self.currentJobID += 1
+
+        def alTerminar(_coords = None):
+            try:
+                time.sleep(0.3)
+                self.mostrarContenido()
+
+                if (self.modoClasificacion == "fechas" or self.ia) and os.path.exists(rutaImagen):
+                    self.currentJobID += 1
+                    nuevoJobID = self.currentJobID
+                    self.sugerenciaIA.set("Analizando...")
+
+                    def analizarImagenEditada():
+                        time.sleep(0.4)
+                        if self.lista and self.indiceActual < len(self.lista) and self.lista[self.indiceActual] == rutaImagen:
+                            self.predecirActual(rutaImagen, nuevoJobID)
+
+                    threading.Thread(target = analizarImagenEditada, daemon = True).start()
+                else:
+                    self.sugerenciaIA.set("IA Inactiva" if not self.ia else "-")
+            except Exception:
+                traceback.print_exc()
+        try:
+            EditorImagen(self.ventana, rutaImagen, alTerminar, modoVideo = False)
+        except Exception as e:
+            traceback.print_exc()
+            print(f"Error - No se puede abrir la imagen: {e}")
+            messagebox.showerror("Error", f"No se pudo abrir el editor")
+
+    def abrirEditorVideo(self, rutaVideo):
+        self.detenerReproduccionInline()
+
+        if not os.path.exists(rutaVideo):
+            messagebox.showerror("Error", f"El archivo no existe:\n{rutaVideo}")
+            return
+
+        def alRecibirEdicion(datos):
+            if not datos:
+                self.mostrarContenido()
+                return
+
+            coords = datos.get("coords")
+            inicio = datos.get("inicio", 0.0)
+            fin = datos.get("fin", 0.0)
+            recortarTiempo = datos.get("recortarTiempo", False)
+
+            def procesar():
+                popup = None
+                clip = None
+                clipEditado = None
+                try:
+                    popup = Toplevel(self.ventana)
+                    popup.title("Procesando Video...")
+                    popup.geometry("350x120")
+                    popup.configure(bg = COLOR_BG)
+
+                    Label(
+                        popup,
+                        text = "Aplicando cambios al video, espera...",
+                        font = ("Arial", 10),
+                        bg = COLOR_BG,
+                        fg = COLOR_TEXT
+                    ).pack(pady = 35)
+
+                    carpeta = os.path.dirname(rutaVideo)
+                    nombreBase = os.path.basename(rutaVideo)
+                    rutaSalidaTemp = os.path.join(carpeta, f"temp_edit_{nombreBase}")
+
+                    clip = VideoFileClip(rutaVideo)
+                    clipEditado = clip
+
+                    if recortarTiempo:
+                        finSeguro = min(fin, clip.duration)
+                        clipEditado = clipEditado.subclipped(inicio, finSeguro)
+
+                    if coords:
+                        x1, y1, x2, y2 = coords
+                        clipEditado = clipEditado.cropped(x1 = x1, y1 = y1, x2 = x2, y2 = y2)
+
+                    clipEditado.write_videofile(
+                        rutaSalidaTemp,
+                        codec = "libx264",
+                        audio_codec = "aac",
+                        logger = None
+                    )
+
+                    if clipEditado is not clip:
+                        clipEditado.close()
+                    clip.close()
+
+                    time.sleep(0.4)
+                    shutil.move(rutaSalidaTemp, rutaVideo)
+
+                    self.ventana.after(0, lambda: messagebox.showinfo("Éxito", "Video Editado Correctamente."))
+                    self.ventana.after(0, self.mostrarContenido)
+
+                except Exception as errorProceso:
+                    mensajeError = str(errorProceso)
+                    self.ventana.after(0, lambda msg = mensajeError: messagebox.showerror("Error", f"Fallo al procesar:\n{msg}"))
+                finally:
+                    for recurso in (clipEditado, clip):
+                        if recurso:
+                            try:
+                                recurso.close()
+                            except Exception:
+                                pass
+                    if popup:
+                        self.ventana.after(0, popup.destroy)
+
+            threading.Thread(target = procesar, daemon = True).start()
+
+        EditorImagen(self.ventana, rutaVideo, alRecibirEdicion, modoVideo = True)
+
+    def predecirActual(self, rutaImagen, jobID):
+        if jobID != self.currentJobID or not os.path.exists(rutaImagen): return
+
+        # MODO FECHAS
+        if self.modoClasificacion == "fechas":
+            extension = os.path.splitext(rutaImagen)[1].lower()
+            esVideo = extension in self.videoValido
+            anio, mesAnio, textoSugerencia, datos = self.organizadorFechas.analizarArchivo(rutaImagen, esVideo)
+
+            if jobID != self.currentJobID: return
+
+            def actualizarUiFecha():
+                self.actualizarPanelMetadatos(datos)
+                self.sugerenciaIA.set(textoSugerencia)
+
+                if not anio or not mesAnio or not self.carpetaDestino:
+                    self.btnAccionIA.pack_forget()
+                    self.ventana.unbind("<i>")
+                    self.ventana.unbind("<I>")
+                    return
+
+                claveCarpeta = f"{anio} / {mesAnio}"
+                existeCarpeta = claveCarpeta in self.carpetasDestino
+                textoBoton = f"Mover a: {claveCarpeta} (I)" if existeCarpeta else f"Crear y Mover a: {claveCarpeta} (I)"
+
+                def ejecutarMovimientoFecha(event = None):
+                    if event and event.widget.winfo_class() in ("Entry", "Text"): return
+                    if jobID != self.currentJobID: return
+
+                    if claveCarpeta not in self.carpetasDestino:
+                        rutaNueva = os.path.join(self.carpetaDestino, anio, mesAnio)
+                        os.makedirs(rutaNueva, exist_ok = True)
+                        self.cargarCarpetasDestino()
+
+                    self.ventana.unbind("<i>")
+                    self.ventana.unbind("<I>")
+                    self.clasificar(claveCarpeta)
+
+                self.btnAccionIA.config(text = textoBoton, command = ejecutarMovimientoFecha)
+                self.btnAccionIA.pack(fill = "x", pady = 5)
+                self.ventana.bind("<i>", ejecutarMovimientoFecha)
+                self.ventana.bind("<I>", ejecutarMovimientoFecha)
+
+            self.ventana.after(0, actualizarUiFecha)
+            return
+
+        # MODO ROSTROS
+        if not self.ia: return
+
+        if not self.iaLock.acquire(blocking = False): return
+
+        res = None
+        try:
+            self.iaAnalizando = True
+            analizarImagen = rutaImagen
+            rutaTemporalFrame = None
+            extension = os.path.splitext(rutaImagen)[1].lower()
+
+            if extension in self.videoValido:
+                try:
+                    cap = cv2.VideoCapture(rutaImagen)
+                    length = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+                    if length > 10:
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, int(length * 0.15))
+                    ret, frame = cap.read()
+                    cap.release()
+
+                    if ret:
+                        rutaTemporalFrame = f"temp_frame_{uuid.uuid4().hex}.jpg"
+                        cv2.imwrite(rutaTemporalFrame, frame)
+                        self.registrarArchivoTemp(rutaTemporalFrame)
+                        analizarImagen = rutaTemporalFrame
+                    else:
+                        return
+                except Exception as e:
+                    print(f"Error al extraer frame de video: {e}")
+                    return
+
+            elif extension in ('.webp', '.gif'):
+                try:
+                    with Image.open(rutaImagen) as imagenAnimada:
+                        imagenAnimada.seek(0)
+                        frameRgb = imagenAnimada.convert('RGB')
+                        rutaTemporalFrame = f"temp_frame_{uuid.uuid4().hex}.jpg"
+                        frameRgb.save(rutaTemporalFrame, "JPEG")
+                        self.registrarArchivoTemp(rutaTemporalFrame)
+                        analizarImagen = rutaTemporalFrame
+                except Exception as error:
+                    print(f"Error convirtiendo imagen animada para IA: {error}")
+                    return
+
+            if jobID != self.currentJobID:
+                if rutaTemporalFrame:
+                    self.eliminarArchivoTemp(rutaTemporalFrame)
+                return
+
+            maxIntentos = 3
+            for intento in range(maxIntentos):
+                if jobID != self.currentJobID:
+                    if rutaTemporalFrame:
+                        self.eliminarArchivoTemp(rutaTemporalFrame)
+                    return
+
+                try:
+                    if not os.path.exists(analizarImagen):
+                        break
+                    res = self.ia.sugerirPersona(analizarImagen)
+                    break
+                except (PermissionError, IOError):
+                    if intento < maxIntentos - 1:
+                        time.sleep(0.5)
+                    else:
+                        res = "Error: Archivo en uso"
+                except Exception as e:
+                    if "Retval" in str(e) or "INTERNAL" in str(e):
+                        time.sleep(0.5)
+                        continue
+                    print(f"Error en análisis de IA: {e}")
+                    res = "Error en análisis"
+                    break
+
+            if rutaTemporalFrame:
+                self.eliminarArchivoTemp(rutaTemporalFrame)
+
+            if jobID != self.currentJobID:
+                return
+
+            if res:
+                if isinstance(res, str):
+                    def actualizarIA(resultado: str):
+                        if any(k in resultado for k in ("Desconocido", "No detecto", "Rostro No Visible", "Error")):
+                            self.btnAccionIA.pack_forget()
+                            self.ventana.unbind('<i>')
+                            self.ventana.unbind('<I>')
+                        else:
+                            nombreCarpeta = resultado.split(" (")[0]
+                            if nombreCarpeta in self.carpetasDestino:
+                                self.btnRecalcularIA.pack(fill = 'x', pady = 5)
+                                self.btnAccionIA.config(text = f"Mover a: {nombreCarpeta} (I)", command = lambda: self.clasificar(nombreCarpeta))
+                                self.btnAccionIA.pack(fill = 'x', pady = 5)
+
+                                def aceptarSugerenciaIA(event = None):
+                                    if event and event.widget.winfo_class() in ('Entry', 'Text'):
+                                        return
+                                    if jobID == self.currentJobID:
+                                        self.clasificar(nombreCarpeta)
+                                        self.ventana.unbind('<i>')
+                                        self.ventana.unbind('<I>')
+                                self.ventana.bind('<i>', aceptarSugerenciaIA)
+                                self.ventana.bind('<I>', aceptarSugerenciaIA)
+                        self.sugerenciaIA.set(resultado)
+                    self.ventana.after(0, actualizarIA, res)
+        finally:
+            self.iaAnalizando = False
+            self.iaLock.release()
+
+            if jobID != self.currentJobID and res is None:
+                def limpiarEstado():
+                    if self.sugerenciaIA.get() == "Analizando...": self.sugerenciaIA.set("-")
+                self.ventana.after(0, limpiarEstado)
+
+    def elementoSiguiente(self):
+        if self.lista:
+            self.indiceActual = (self.indiceActual + 1) % len(self.lista)
+            self.mostrarContenido()
+
+    def elementoAnterior(self):
+        if self.lista:
+            self.indiceActual = (self.indiceActual - 1) % len(self.lista)
+            self.mostrarContenido()
+
+    def eliminarArchivoActual(self):
+        if not self.lista:
+            return
+
+        archivoActual = self.lista[self.indiceActual]
+        nombreArchivo = os.path.basename(archivoActual)
+
+        confirmacion = messagebox.askyesno(
+            "Confirmar Eliminación",
+            f"¿Estás seguro de que deseas eliminar permanentemente este archivo del disco?\n\n{nombreArchivo}"
+        )
+
+        if confirmacion:
+            try:
+                self.detenerReproduccionInline()
+                os.remove(archivoActual)
+                self.lista.pop(self.indiceActual)
+
+                if self.lista:
+                    self.indiceActual %= len(self.lista)
+                    self.mostrarContenido()
+                else:
+                    self.etiquetaElemento.config(image = "", text = "No hay más archivos.", compound = "none", fg = COLOR_TEXT_DARK)
+                    self.lblContador.config(text = "0 / 0")
+                    self.lblNombreArchivo.config(text = "...")
+                    self.lblMetadatos.config(text = "")
+                    self.btnAccionIA.pack_forget()
+                    self.sugerenciaIA.set("-")
+            except Exception as errorEliminacion:
+                print(f"Error - No se pudo eliminar el archivo: {errorEliminacion}")
+                messagebox.showerror(
+                    "Error de Sistema",
+                    "No se pudo eliminar el archivo. Puede que esté abierto en otro programa"
+                )
+
+    def clasificar(self, carpeta):
+        if not self.lista: return
+
+        contenido = self.lista[self.indiceActual]
+        nombreArchivo = os.path.basename(contenido)
+        carpetaOrigen = os.path.dirname(contenido)
+        destino = os.path.join(self.carpetasDestino[carpeta], nombreArchivo)
+        esVideo = contenido.lower().endswith(self.videoValido)
+
+        self.currentJobID += 1
+        self.detenerReproduccionInline()
+
+        try:
+            if not os.path.exists(contenido):
+                messagebox.showerror("Error", f"El archivo ya no existe:\n{nombreArchivo}")
+                return
+
+            intentos = 0
+            maxIntentos = 8 if esVideo else 4
+            delay_base = 0.4 if esVideo else 0.2
+
+            while intentos < maxIntentos:
+                try:
+                    with open(contenido, 'rb'):
+                        pass
+                    break
+                except (PermissionError, IOError):
+                    intentos += 1
+                    if intentos < maxIntentos:
+                        time.sleep(delay_base * (1 + intentos * 0.1))
+                    else:
+                        respuesta = messagebox.askyesnocancel(
+                            "Archivo bloqueado",
+                            f"El archivo '{nombreArchivo}' sigue en uso por el sistema.\n\n"
+                            "• SÍ: Esperar 3 segundos y reintentar\n"
+                            "• NO / CANCELAR: Cancelar el movimiento",
+                            icon = 'warning'
+                        )
+                        if respuesta:
+                            time.sleep(3)
+                            intentos = 0
+                        else:
+                            return
+
+            self.historialMovimientos.append({
+                'origen': carpetaOrigen,
+                'destino': destino,
+                'nombre': nombreArchivo,
+                'carpeta_nombre': carpeta,
+                'indice_original': self.indiceActual
+            })
+
+            if len(self.historialMovimientos) > self.MAX_HISTORIAL:
+                self.historialMovimientos.pop(0)
+
+            shutil.move(contenido, destino)
+
+            extension = os.path.splitext(contenido)[1].lower()
+            if self.modoClasificacion == "rostros" and self.ia and extension in self.imagenValida:
+                threading.Thread(
+                    target = self.ia.agregarImagenReferencia,
+                    args = (carpeta, destino),
+                    daemon = True
+                ).start()
+
+            self.lista.pop(self.indiceActual)
+            self.btnDeshacer.config(state = 'normal', bg = COLOR_DANGER)
+            self.lblHistorial.config(text = f"{len(self.historialMovimientos)} movimientos")
+
+            if self.lista:
+                self.indiceActual %= len(self.lista)
+                self.mostrarContenido()
+            else:
+                self.etiquetaElemento.config(image = "", text = "¡Carpeta terminada!", fg = COLOR_TEXT_DARK)
+                self.lblContador.config(text = "0 / 0")
+                self.lblNombreArchivo.config(text = "...")
+                self.lblMetadatos.config(text = "")
+                self.sugerenciaIA.set("-")
+                self.btnAccionIA.pack_forget()
+
+        except Exception as e:
+            if self.historialMovimientos and self.historialMovimientos[-1]['nombre'] == nombreArchivo:
+                self.historialMovimientos.pop()
+            traceback.print_exc()
+            print(f"Error - Error al mover archivo: {e}")
+            messagebox.showerror('Error', f'Error al mover')
+
+    def nuevaCarpetaPopup(self):
+        if not self.carpetaDestino:
+            messagebox.showwarning("Atención", "Selecciona primero la carpeta de destino.")
+            return
+
+        nuevaCarpeta = Toplevel(self.ventana)
+        nuevaCarpeta.title("Nueva Carpeta")
+        nuevaCarpeta.transient(self.ventana)  # Ventana sobre la ventana padre
+        nuevaCarpeta.grab_set()  # Bloquea la interacción con la ventana padre
+        nuevaCarpeta.focus_force()  # Fuerza el foco del teclado a la ventana
+        nuevaCarpeta.bind('<Escape>', lambda e: nuevaCarpeta.destroy())
+        anchoPop, altoPop = 650, 100
+        x = self.ventana.winfo_screenwidth() // 2 - anchoPop // 2
+        y = self.ventana.winfo_screenheight() // 2 - altoPop // 2
+        nuevaCarpeta.geometry(f"{anchoPop}x{altoPop}+{x}+{y}")
+        nuevaCarpeta.minsize(anchoPop, altoPop)
+        nuevaCarpeta.configure(bg = COLOR_BG)
+
+        contenedorPrincipal = Frame(nuevaCarpeta, bg = COLOR_BG)
+        contenedorPrincipal.pack(fill = "x", expand = True, padx = 15)
+
+        Label(contenedorPrincipal, text = "Nombre de la carpeta:", bg = COLOR_BG, fg = COLOR_TEXT, font = FONT_LABELS).pack(side = "left", padx = (0, 8))
+
+        contenedor = Frame(contenedorPrincipal, bg = COLOR_SURFACE)
+        contenedor.pack(side = "left", fill = "x", expand = True, padx = (0, 6))
+        nombreCarpeta = Entry(contenedor, bg = COLOR_SURFACE, fg = COLOR_TEXT, insertbackground = COLOR_TEXT, bd = 0, font = FONT_MAIN)
+        nombreCarpeta.pack(side = "left", fill = "x", expand = True, padx = 10, ipady = 6)
+        nombreCarpeta.focus()
+
+        def confirmar(_event = None):
+            nombre = nombreCarpeta.get().strip()
+            if nombre:
+                path = os.path.join(self.carpetaDestino, nombre)
+                try:
+                    os.makedirs(path, exist_ok = True)
+                    self.cargarCarpetasDestino()
+                    nuevaCarpeta.destroy()
+                except Exception as e:
+                    print(f"Error - Nueva Carpeta: {e}")
+                    messagebox.showerror("Error", "Ocurrió un error al crear la nueva carpeta")
+
+        nuevaCarpeta.bind('<Return>', confirmar)
+        btnCrear = self.crearBoton(
+            contenedorPadre = contenedorPrincipal,
+            texto = "Crear",
+            comando = confirmar,
+            colorFondo = COLOR_SUCCESS,
+            relleno = (16, 6),
+            expandir = False
+        )
+        btnCrear.pack_forget()
+        btnCrear.pack(side = "right")
+
+    def menuHerramientas(self):
+        ventanaHerramientas = Toplevel(self.ventana)
+        ventanaHerramientas.title("Herramientas Avanzadas")
+        ventanaHerramientas.transient(self.ventana)
+        ventanaHerramientas.grab_set()
+        ventanaHerramientas.focus_force()
+        ventanaHerramientas.configure(bg = COLOR_BG)
+        ventanaHerramientas.resizable(False, False)
+        ventanaHerramientas.bind('<Escape>', lambda _e: ventanaHerramientas.destroy())
+
+        anchoPop, altoPop = 500, 700
+        posX = self.ventana.winfo_screenwidth() // 2 - anchoPop // 2
+        posY = self.ventana.winfo_screenheight() // 2 - altoPop // 2
+        ventanaHerramientas.geometry(f"{anchoPop}x{altoPop}+{posX}+{posY}")
+
+        # Encabezado
+        marcoHeader = Frame(ventanaHerramientas, bg = COLOR_BG)
+        marcoHeader.pack(fill = "x", padx = 20, pady = (18, 10))
+
+        Label(
+            marcoHeader,
+            text = "Limpieza y Renombrado",
+            bg = COLOR_BG,
+            fg = COLOR_TEXT,
+            font = FONT_LABELS
+        ).pack(anchor = "w")
+
+        Label(
+            marcoHeader,
+            text = "Elimina duplicados por hash y renombra archivos secuencialmente.",
+            bg = COLOR_BG,
+            fg = COLOR_TEXT_SEC,
+            font = FONT_MAIN
+        ).pack(anchor = "w", pady = (2, 0))
+
+        # Barra de estado y progreso en la parte inferior
+        marcoProgreso = Frame(ventanaHerramientas, bg = COLOR_CARD, padx = 15, pady = 12)
+        marcoProgreso.pack(side = "bottom", fill = "x", padx = 20, pady = (10, 18))
+
+        etiquetaEstado = Label(
+            marcoProgreso,
+            text="Esperando...",
+            bg = COLOR_CARD,
+            fg = COLOR_TEXT_MUTED,
+            font = FONT_BOLD,
+            anchor = "w"
+        )
+        etiquetaEstado.pack(fill = "x", pady = (0, 6))
+
+        barraProgreso = ttk.Progressbar(
+            marcoProgreso,
+            orient = "horizontal",
+            mode = "determinate",
+            style = "green.Horizontal.TProgressbar"
+        )
+        barraProgreso.pack(fill = "x")
+
+        def actualizarInterfaz(actual, total, mensaje):
+            if not ventanaHerramientas.winfo_exists():
+                return
+            barraProgreso["maximum"] = total if total > 0 else 100
+            barraProgreso["value"] = actual
+            textoEstado = f"{mensaje} ({int(actual / total * 100)}%)" if total > 0 else mensaje
+            etiquetaEstado.config(text = textoEstado)
+
+        self.renombrar.progresoLlamada = lambda c, t, m = "": ventanaHerramientas.after(0, actualizarInterfaz, c, t, m)
+
+        def correrProceso(rutas):
+            if not isinstance(rutas, list):
+                rutas = [rutas]
+            if not rutas:
+                messagebox.showwarning("Atención", "No hay carpetas disponibles para procesar.", parent = ventanaHerramientas)
+                return
+
+            if messagebox.askyesno("Confirmar", "El proceso iniciará ahora. ¿Deseas continuar?", parent = ventanaHerramientas):
+                barraProgreso["value"] = 0
+                etiquetaEstado.config(text = "Iniciando proceso...", fg = COLOR_TEXT_LIGHT)
+
+                def trabajador():
+                    for ruta in rutas:
+                        self.renombrar.procesarCarpeta(ruta)
+
+                    def alFinalizar():
+                        if ventanaHerramientas.winfo_exists():
+                            messagebox.showinfo("Listo", "Proceso Finalizado Correctamente.", parent = ventanaHerramientas)
+                            ventanaHerramientas.destroy()
+                        self.cargarElementos()
+                        self.cargarCarpetasDestino()
+
+                    ventanaHerramientas.after(0, alFinalizar)
+
+                threading.Thread(target = trabajador, daemon = True).start()
+
+        # Mensaje si no hay carpetas cargadas
+        if not self.carpetaOrigen and not self.carpetaDestino:
+            marcoVacio = Frame(ventanaHerramientas, bg = COLOR_CARD, padx = 20, pady = 30)
+            marcoVacio.pack(fill = "both", expand = True, padx = 20, pady = 10)
+            Label(
+                marcoVacio,
+                text = "Selecciona primero una carpeta de Origen o Destino\npara habilitar las herramientas.",
+                bg = COLOR_CARD,
+                fg = COLOR_TEXT_MUTED,
+                font = FONT_MAIN,
+                justify = "center"
+            ).pack(expand = True)
+            return
+
+        # Tarjeta de acciones rápidas
+        marcoAcciones = Frame(ventanaHerramientas, bg = COLOR_CARD, padx = 12, pady = 12)
+        marcoAcciones.pack(fill = "x", padx = 20, pady = (0, 12))
+
+        Label(
+            marcoAcciones,
+            text = "ACCIONES RÁPIDAS",
+            bg = COLOR_CARD,
+            fg = COLOR_TEXT_SEC,
+            font = FONT_BOLD
+        ).pack(anchor = "w", padx = 4, pady = (0, 6))
+
+        if self.carpetaOrigen:
+            btnOrigen = self.crearBoton(
+                marcoAcciones,
+                "Limpiar Carpeta Origen (Actual)",
+                lambda: correrProceso(self.carpetaOrigen),
+                colorFondo = COLOR_BTN_INACTIVE,
+                relleno = (12, 8)
+            )
+            btnOrigen.pack(fill = "x", padx = 4, pady = 3)
+
+        if self.carpetaDestino:
+            rutasDestino = list(self.carpetasDestino.values())
+            btnTodas = self.crearBoton(
+                marcoAcciones,
+                "Limpiar TODAS las Subcarpetas Destino",
+                lambda: correrProceso(rutasDestino),
+                colorFondo = COLOR_WARNING,
+                relleno = (12, 8)
+            )
+            btnTodas.pack(fill = "x", padx = 4, pady = 3)
+
+            # Tarjeta de seleccion específica
+            marcoSeleccion = Frame(ventanaHerramientas, bg = COLOR_CARD, padx = 12, pady = 12)
+            marcoSeleccion.pack(fill = "both", expand = True, padx = 20, pady = (0, 4))
+
+            Label(
+                marcoSeleccion,
+                text = "SELECCIONAR SUBCARPETA ESPECÍFICA",
+                bg = COLOR_CARD,
+                fg = COLOR_TEXT_SEC,
+                font = FONT_BOLD
+            ).pack(anchor = "w", pady = (2, 0))
+
+            Label(
+                marcoSeleccion,
+                text = "Da doble click sobre la carpeta que quieres seleccionar.",
+                bg = COLOR_BG,
+                fg = COLOR_TEXT_SEC,
+                font = FONT_MAIN
+            ).pack(anchor = "w", pady = (2, 0))
+
+            # BUSCADOR
+            todasLasCarpetas = sorted(self.carpetasDestino.keys())
+
+            def filtrarLista(textoBusqueda = ""):
+                listaCarpetas.delete(*listaCarpetas.get_children())
+                busquedaLimpia = normalizarTexto(textoBusqueda)
+                for nombreCarpeta in todasLasCarpetas:
+                    if busquedaLimpia in normalizarTexto(nombreCarpeta):
+                        listaCarpetas.insert("", END, text = nombreCarpeta, values = (nombreCarpeta,))
+
+            self.crearBarraBusqueda(
+                contenedorPadre = marcoSeleccion,
+                alCambiar = filtrarLista,
+                textoPlaceholder = "Buscar Carpeta...",
+                colorFondoMarco = COLOR_CARD,
+                margenX = 4,
+                margenY = (0, 8)
+            )
+
+            marcoLista = Frame(marcoSeleccion, bg = COLOR_SIDEBAR, padx = 2, pady = 2)
+            marcoLista.pack(fill = "both", expand = True, padx = 4)
+
+            barraScroll = ttk.Scrollbar(marcoLista, orient = "vertical", style = "Vertical.TScrollbar")
+            listaCarpetas = ttk.Treeview(
+                marcoLista,
+                show = "tree",
+                selectmode = "browse",
+                style = "Lista.Treeview",
+                yscrollcommand = barraScroll.set,
+                cursor = self.cursor
+            )
+            barraScroll.config(command = listaCarpetas.yview)
+            barraScroll.pack(side = "right", fill = "y")
+            listaCarpetas.pack(side = "left", fill = "both", expand = True)
+
+            for carpeta in sorted(self.carpetasDestino.keys()):
+                listaCarpetas.insert("", END, text = carpeta, values = (carpeta,))
+
+            def procesarSeleccion(_event = None):
+                seleccion = listaCarpetas.selection()
+                if seleccion:
+                    nombreCarpeta = listaCarpetas.item(seleccion[0], "values")[0]
+                    correrProceso(self.carpetasDestino[nombreCarpeta])
+                else:
+                    messagebox.showwarning("Atención", "Selecciona una carpeta de la lista.", parent = ventanaHerramientas)
+
+            listaCarpetas.bind("<Double-Button-1>", procesarSeleccion)
+
+            btnProcesar = self.crearBoton(
+                marcoSeleccion,
+                "Procesar Selección",
+                procesarSeleccion,
+                colorFondo = COLOR_ACCENT,
+                relleno = (12, 8)
+            )
+            btnProcesar.pack(fill = "x", padx = 4, pady = (10, 0))
+
+    def deshacerUltimoMovimiento(self):
+        if not self.historialMovimientos:
+            messagebox.showinfo("Info", "No hay movimientos para deshacer")
+            return
+
+        ultimo = self.historialMovimientos.pop()
+        self.lblHistorial.config(text = f"{len(self.historialMovimientos)} movimientos")
+
+        archivoActual = ultimo['destino']
+        rutaOrigen = os.path.join(ultimo['origen'], ultimo['nombre'])
+
+        try:
+            if not os.path.exists(archivoActual):
+                messagebox.showerror("Error", f"El archivo '{ultimo['nombre']}' ya no existe en la carpeta destino.\nNo se puede deshacer.")
+                return
+
+            if os.path.exists(rutaOrigen):
+                respuesta = messagebox.askyesno(
+                    "Conflicto",
+                    "Ya existe un archivo con ese nombre en la carpeta origen.\n¿Sobrescribir?",
+                    icon = 'warning'
+                )
+                if not respuesta:
+                    self.historialMovimientos.append(ultimo)
+                    return
+
+            shutil.move(archivoActual, rutaOrigen)
+
+            if self.carpetaOrigen == ultimo['origen']:
+                self.cargarElementos()
+                try:
+                    self.indiceActual = self.lista.index(rutaOrigen)
+                except ValueError:
+                    self.indiceActual = 0
+                self.mostrarContenido()
+
+            self.ventana.after(100, lambda: messagebox.showinfo("Deshecho", f"'{ultimo['nombre']}' restaurado a su ubicación original"))
+
+            if not self.historialMovimientos:
+                self.btnDeshacer.config(state = 'disabled', bg = COLOR_BTN_SEC)
+
+        except Exception as e:
+            self.historialMovimientos.append(ultimo)
+            print(f"Error - No se pudo deshacer el último movimiento: {e}")
+            messagebox.showerror('Error', f"No se pudo deshacer el último movimiento.")
+
+    def iniciarVideoInline(self, rutaVideo, anchoMax, altoMax):
+        self.capVideoActual = cv2.VideoCapture(rutaVideo)
+        if not self.capVideoActual.isOpened():
+            self.etiquetaElemento.config(text = "Video sin vista previa", image = "", compound = "none", fg = COLOR_TEXT_DARK)
+            return
+
+        self.fpsVideo = self.capVideoActual.get(cv2.CAP_PROP_FPS) or 30.0
+        totalFrames = int(self.capVideoActual.get(cv2.CAP_PROP_FRAME_COUNT))
+        self.duracionVideo = totalFrames / self.fpsVideo if totalFrames > 0 else 1.0
+
+        anchoOrig = int(self.capVideoActual.get(cv2.CAP_PROP_FRAME_WIDTH))
+        altoOrig = int(self.capVideoActual.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        escala = min(anchoMax / max(1, anchoOrig), (altoMax - 55) / max(1, altoOrig))
+        anchoDestino = max(1, int(anchoOrig * escala))
+        altoDestino = max(1, int(altoOrig * escala))
+
+        self.reproduciendoInline = True
+        self.videoPausado = False
+        self.audioListo = False
+        self.tiempoBaseVideo = 0.0
+        self.tiempoInicioReloj = time.perf_counter()
+        self.ultimoFrameMostrado = -1
+
+        self.detenerAudio.clear()
+        self.archivoAudioTemp = os.path.join(tempfile.gettempdir(), f"temp_audio_{uuid.uuid4().hex}.mp3")
+
+        self.crearControlesVideo()
+
+        def hiloAudio():
+            try:
+                self.clipMoviePy = VideoFileClip(rutaVideo)
+                if self.clipMoviePy.audio and not self.detenerAudio.is_set():
+                    self.clipMoviePy.audio.write_audiofile(self.archivoAudioTemp, logger = None)
+                    self.clipMoviePy.close()
+                    self.clipMoviePy = None
+
+                    if not self.detenerAudio.is_set() and os.path.exists(self.archivoAudioTemp):
+                        pygame.mixer.music.load(self.archivoAudioTemp)
+                        pygame.mixer.music.set_volume(0.0 if self.videoSilenciado else 1.0)
+                        segundoActual = self.obtenerTiempoActualVideo()
+                        pygame.mixer.music.play(start = segundoActual)
+                        if self.videoPausado:
+                            pygame.mixer.music.pause()
+                        self.audioListo = True
+            except Exception as error:
+                print(f"Error en audio inline: {error}")
+            finally:
+                if self.clipMoviePy:
+                    try:
+                        self.clipMoviePy.close()
+                        self.clipMoviePy = None
+                    except Exception:
+                        pass
+
+        threading.Thread(target = hiloAudio, daemon = True).start()
+
+        def actualizarFrame():
+            if not self.reproduciendoInline or not self.capVideoActual:
+                return
+
+            if self.videoPausado:
+                self.idAfterReproduccion = self.ventana.after(40, actualizarFrame)
+                return
+
+            tiempoActual = self.obtenerTiempoActualVideo()
+
+            if tiempoActual >= self.duracionVideo:
+                self.saltarTiempoVideo(0.0)
+                tiempoActual = 0.0
+
+            frameObjetivo = int(tiempoActual * self.fpsVideo)
+
+            if frameObjetivo != self.ultimoFrameMostrado:
+                if frameObjetivo > self.ultimoFrameMostrado + 1:
+                    self.capVideoActual.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
+
+                exito, frame = self.capVideoActual.read()
+                if exito:
+                    self.ultimoFrameMostrado = frameObjetivo
+                    frameRedeem = cv2.resize(frame, (anchoDestino, altoDestino), interpolation = cv2.INTER_LINEAR)
+                    frameRgb: Any = cv2.cvtColor(frameRedeem, cv2.COLOR_BGR2RGB)
+                    foto = ImageTk.PhotoImage(Image.fromarray(frameRgb))
+
+                    self.etiquetaElemento.config(image = foto, text = "", compound = "none")
+                    self.etiquetaElemento.image = foto
+
+            if not self.arrastrandoBarra and self.barraProgresoVideo:
+                self.barraProgresoVideo.set(tiempoActual)
+            if self.lblTiempoVideo:
+                self.lblTiempoVideo.config(text = f"{formatearTiempo(tiempoActual)} / {formatearTiempo(self.duracionVideo)}")
+
+            self.idAfterReproduccion = self.ventana.after(15, actualizarFrame)
+
+        actualizarFrame()
+
+    def detenerReproduccionInline(self):
+        self.reproduciendoInline = False
+        self.videoPausado = False
+        self.arrastrandoBarra = False
+        self.audioListo = False
+        self.ultimoFrameMostrado = -1
+
+        if self.idAfterReproduccion:
+            try:
+                self.ventana.after_cancel(self.idAfterReproduccion)
+            except Exception:
+                pass
+            self.idAfterReproduccion = None
+
+        if self.frameControlesVideo:
+            try:
+                self.frameControlesVideo.destroy()
+            except Exception:
+                pass
+            self.frameControlesVideo = None
+
+        self.framesAnimacion.clear()
+        self.duracionesAnimacion.clear()
+
+        self.detenerAudio.set()
+        try:
+            pygame.mixer.music.stop()
+            pygame.mixer.music.unload()
+        except Exception:
+            pass
+
+        if self.capVideoActual:
+            try:
+                self.capVideoActual.release()
+            except Exception:
+                pass
+            self.capVideoActual = None
+
+        if self.clipMoviePy:
+            try:
+                self.clipMoviePy.close()
+            except Exception:
+                pass
+            self.clipMoviePy = None
+
+        if self.archivoAudioTemp:
+            rutaAudio = self.archivoAudioTemp
+            self.archivoAudioTemp = None
+
+            def limpiarAudio():
+                for _ in range(10):
+                    try:
+                        if os.path.exists(rutaAudio):
+                            os.remove(rutaAudio)
+                        break
+                    except Exception:
+                        time.sleep(0.2)
+
+            threading.Thread(target = limpiarAudio, daemon = True).start()
+
+    def reproducirAnimacionInline(self, indiceFrame):
+        if not self.reproduciendoInline or not self.framesAnimacion:
+            return
+
+        fotoActual = self.framesAnimacion[indiceFrame]
+        self.etiquetaElemento.config(image = fotoActual, text = "", compound = "none")
+        self.etiquetaElemento.image = fotoActual
+
+        siguienteIndice = (indiceFrame + 1) % len(self.framesAnimacion)
+        esperaMs = self.duracionesAnimacion[indiceFrame]
+        self.idAfterReproduccion = self.ventana.after(
+            esperaMs,
+            lambda: self.reproducirAnimacionInline(siguienteIndice)
+        )
+
+    def registrarArchivoTemp(self, ruta):
+        with self.tempCleanupLock:
+            self.archivosTempActivos.add(ruta)
+
+    def eliminarArchivoTemp(self, ruta):
+        if os.path.exists(ruta):
+            try:
+                os.remove(ruta)
+            except Exception as e:
+                print(f"No se pudo eliminar {ruta}: {e}")
+        with self.tempCleanupLock:
+            self.archivosTempActivos.discard(ruta)
+
+    def limpiarTemporales(self):
+        with self.tempCleanupLock:
+            archivos_a_limpiar = list(self.archivosTempActivos)
+            self.archivosTempActivos.clear()
+
+        for ruta in archivos_a_limpiar:
+            if os.path.exists(ruta):
+                try:
+                    os.remove(ruta)
+                except Exception as e:
+                    print(f"No se pudo eliminar {ruta}: {e}")
+
+    def cerrarAplicacion(self):
+        try:
+            self.detenerReproduccionInline()
+            self.limpiarTemporales()
+            try:
+                pygame.mixer.quit()
+            except Exception:
+                pass
+        except Exception as e:
+            print(f"Error al cerrar: {e}")
+        finally:
+            try:
+                self.ventana.destroy()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    Organizador()
