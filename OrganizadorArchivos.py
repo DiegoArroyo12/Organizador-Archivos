@@ -127,7 +127,11 @@ class Organizador:
         # Inicialización de Archivos Importados
         self.renombrar = Renombramiento(llamadaLog = print)
         self.organizadorFechas = OrganizadorFechas()
-        self.modoClasificacion = "rostros"
+        self.modoClasificacion: str = "rostros"
+        self.destinosPorModo: dict[str, str] = {
+            "rostros": "",
+            "fechas": ""
+        }
 
         # Funciones IA
         self.ia = None
@@ -605,10 +609,15 @@ class Organizador:
         elif evento.num == 5 or evento.delta < 0:
             self.canvas.xview_scroll(1, "units")
 
-    def cambiarModo(self, nuevoModo):
+    def cambiarModo(self, nuevoModo: str):
         if self.modoClasificacion == nuevoModo: return
 
         self.modoClasificacion = nuevoModo
+        self.carpetaDestino = self.destinosPorModo[nuevoModo]
+
+        self.btnAccionIA.pack_forget()
+        self.ventana.unbind("<i>")
+        self.ventana.unbind("<I>")
 
         if nuevoModo == "rostros":
             self.btnModoRostros.colorBase = COLOR_ACCENT
@@ -616,6 +625,20 @@ class Organizador:
             self.btnModoFechas.colorBase = COLOR_BTN_INACTIVE
             self.btnModoFechas.config(bg = COLOR_BTN_INACTIVE, fg = COLOR_TEXT_SEC, activebackground = COLOR_BTN_INACTIVE, activeforeground = COLOR_TEXT_SEC)
             self.lblTituloMotor.config(text = "MOTOR DE IA")
+
+            if self.ia:
+                if getattr(self.ia, "estaCargando", False):
+                    self.estadoCargaTexto.set("Cargando Motor IA...")
+                else:
+                    self.barraCarga.stop()
+                    self.barraCarga.config(mode = "determinate")
+                    self.barraCarga["value"] = 100
+                    self.estadoCargaTexto.set("IA Activa y Lista")
+            else:
+                self.barraCarga.stop()
+                self.barraCarga.config(mode = "determinate")
+                self.barraCarga["value"] = 0
+                self.estadoCargaTexto.set("Esperando Carpeta Destino...")
         else:
             self.btnModoFechas.colorBase = COLOR_ACCENT
             self.btnModoFechas.config(bg = COLOR_ACCENT, fg = COLOR_TEXT, activebackground = COLOR_ACCENT, activeforeground = COLOR_TEXT)
@@ -624,17 +647,33 @@ class Organizador:
             self.lblTituloMotor.config(text = "METADATOS DE FECHA")
             self.btnRecalcularIA.pack_forget()
 
+            self.barraCarga.stop()
+            self.barraCarga.config(mode = "determinate")
+            if self.carpetaDestino:
+                self.barraCarga["value"] = 100
+                self.estadoCargaTexto.set("Modo Fechas Activo")
+            else:
+                self.barraCarga["value"] = 0
+                self.estadoCargaTexto.set("Selecciona Carpeta Destino...")
+
         self.cargarCarpetasDestino()
 
-        if self.lista:
-            self.currentJobID += 1
-            jobId = self.currentJobID
-            self.sugerenciaIA.set("Analizando...")
-            threading.Thread(
-                target=self.predecirActual,
-                args=(self.lista[self.indiceActual], jobId),
-                daemon=True
-            ).start()
+        if not self.lista:
+            self.sugerenciaIA.set("IA Inactiva" if nuevoModo == "rostros" and not self.ia else "-")
+            return
+
+        if nuevoModo == "rostros" and not self.ia:
+            self.sugerenciaIA.set("IA Inactiva")
+            return
+
+        self.currentJobID += 1
+        jobID = self.currentJobID
+        self.sugerenciaIA.set("Analizando...")
+        threading.Thread(
+            target = self.predecirActual,
+            args = (self.lista[self.indiceActual], jobID),
+            daemon = True
+        ).start()
 
     def cargarMetadatosAsync(self, rutaArchivo, esVideo, jobId):
         def tarea():
@@ -655,10 +694,10 @@ class Organizador:
         self.lblMetadatos.config(text=texto)
 
     def cargarCarpetasDestino(self):
-        if not self.carpetaDestino or not os.path.exists(self.carpetaDestino):
-            return
-
         self.carpetasDestino = {}
+        if not self.carpetaDestino or not os.path.exists(self.carpetaDestino):
+            self.actualizarBotones()
+            return
 
         for carpeta in sorted(os.listdir(self.carpetaDestino)):
             rutaNivel1 = os.path.join(self.carpetaDestino, carpeta)
@@ -866,13 +905,16 @@ class Organizador:
             self.ia.cargarReferenciasAsync()
 
     def actualizarBarraIA(self, actual, total, texto = ""):
-        if actual == -1:
-            self.barraCarga.config(mode = 'indeterminate')
-            self.barraCarga.start(10)
-            self.estadoCargaTexto.set("Cargando Motor RetinaFace (Espere)...")
-        else:
+        def aplicarEnHiloPrincipal():
+            if actual == -1:
+                self.barraCarga.config(mode = 'indeterminate')
+                self.barraCarga.start(10)
+                self.estadoCargaTexto.set("Cargando Motor RetinaFace...")
+                return
+
             self.barraCarga.stop()
             self.barraCarga.config(mode = 'determinate')
+
             if total > 0:
                 porcentaje = (actual / total) * 100
                 self.barraCarga['value'] = porcentaje
@@ -888,7 +930,8 @@ class Organizador:
                         args = (self.lista[self.indiceActual], self.currentJobID),
                         daemon = True
                     ).start()
-        self.ventana.update_idletasks()
+
+        self.ventana.after(0, aplicarEnHiloPrincipal)
 
     def aplicarFiltro(self, textoBusqueda = ""):
         if not hasattr(self, 'scrollFrame') or not hasattr(self, 'carpetasDestino'): return
@@ -916,13 +959,29 @@ class Organizador:
         self.cargarElementos()
 
     def carpetaPrincipalDestino(self):
-        self.carpetaDestino = filedialog.askdirectory(title = 'Seleccione Carpeta Destino')
-        if not self.carpetaDestino: return
-        self.barraCarga['value'] = 0
-        self.estadoCargaTexto.set("Iniciando Motor IA...")
-        self.ia = Rostros(self.carpetaDestino, llamadaLog = print, progreso = self.actualizarBarraIA)
-        self.ia.cargarReferenciasAsync()
+        rutaSeleccionada = filedialog.askdirectory(title = 'Seleccione Carpeta Destino')
+        if not rutaSeleccionada: return
+
+        self.carpetaDestino = rutaSeleccionada
+        self.destinosPorModo[self.modoClasificacion] = rutaSeleccionada
+
+        if self.modoClasificacion == "rostros":
+            self.barraCarga['value'] = 0
+            self.estadoCargaTexto.set("Iniciando Motor IA...")
+            self.ia = Rostros(rutaSeleccionada, llamadaLog = print, progreso = self.actualizarBarraIA)
+            self.ia.cargarReferenciasAsync()
+        else:
+            self.estadoCargaTexto.set("Modo Fechas Activo")
+
         self.cargarCarpetasDestino()
+
+        if self.lista:
+            self.currentJobID += 1
+            threading.Thread(
+                target = self.predecirActual,
+                args = (self.lista[self.indiceActual], self.currentJobID),
+                daemon = True
+            ).start()
 
     def cargarElementos(self):
         if not self.carpetaOrigen: return

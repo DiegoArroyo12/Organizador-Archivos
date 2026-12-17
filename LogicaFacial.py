@@ -21,7 +21,7 @@ def calcularDistanciaCoseno(origen, prueba):
 
 class Rostros:
     def __init__(self, directorioSalida, llamadaLog = None, progreso = None):
-        self.directorioSalida = directorioSalida
+        self.directorioSalida = os.path.normpath(directorioSalida) if directorioSalida else ""
         self.listaConocidos = {}
         self.rutasReferencias = {}
         self.llamadaLog = llamadaLog
@@ -37,7 +37,7 @@ class Rostros:
     def log(self, mensaje):
         if self.llamadaLog:
             try: self.llamadaLog(mensaje)
-            except Exception as e: print(e)
+            except Exception as e: print(f"LogicaFacial - Error en el log {e}")
         else: print(mensaje)
 
     def cargarReferenciasAsync(self):
@@ -62,7 +62,7 @@ class Rostros:
 
             return resultado["embedding"]
         except Exception as e:
-            print(f"Error en extraerEmbedding: {e}")
+            print(f"LogicaFacial - Error al extraerEmbedding: {e}")
             return None
 
     def extraerFotogramasVideo(self, rutaVideo):
@@ -87,7 +87,7 @@ class Rostros:
 
             captura.release()
         except Exception as e:
-            self.log(f"Error procesando video: {e}")
+            self.log(f"LogicaFacial - No se pudo procesar el video: {e}")
 
         return rutasTemporales
 
@@ -96,9 +96,10 @@ class Rostros:
 
         if self.progreso: self.progreso(-1, 100, "Iniciando Motor")
 
-        if not os.path.exists(self.directorioSalida):
-            self.log("Carpeta destino no existe")
+        if not self.directorioSalida or not os.path.exists(self.directorioSalida):
+            self.log(f"LogicaFacial - Carpeta destino no existe: '{self.directorioSalida}'")
             self.estaCargando = False
+            if self.progreso: self.progreso(0, 100, "Carpeta Destino No Válida")
             return
 
         if os.path.exists(self.archivoCache):
@@ -113,16 +114,17 @@ class Rostros:
                     self.listaConocidos = datosCache
                     self.rutasReferencias = {}
 
-                self.log("Cache de memoria cargada")
+                self.log("LogicaFacial - Caché de Memoria Cargada")
                 if self.progreso:
-                    self.progreso(100, 100, "Inteligencia Activa")
+                    total = max(1, len(self.listaConocidos))
+                    self.progreso(total, total, "Memoria Cargada")
 
                 self.estaCargando = False
                 return
             except Exception as e:
-                self.log(f"Error leyendo cache, recalculando: {e}")
+                self.log(f"LogicaFacial - Error leyendo caché, recalculando: {e}")
 
-        self.log(f"Iniciando motor {self.detector}")
+        self.log(f"LogicaFacial - Iniciando motor {self.detector}")
 
         personas = [
             p for p in os.listdir(self.directorioSalida)
@@ -172,22 +174,21 @@ class Rostros:
                             try:
                                 os.remove(rutaTemp)
                             except Exception as e:
-                                print(f"Error eliminando ruta {rutaTemp} en procesarCargaOptimizada: {e}")
-                                pass
+                                print(f"LogicaFacial - Error eliminando ruta {rutaTemp} en procesarCargaOptimizada: {e}")
 
             if imagenesCargadas > 0:
-                self.log(f"Aprendido {nombrePersona}")
+                self.log(f"LogicaFacial - Aprendido {nombrePersona}")
 
         self.guardarCache()
         self.estaCargando = False
-        self.log("Carga Finalizada")
+        self.log("LogicaFacial - Carga Finalizada")
 
         if self.progreso:
             self.progreso(totalPersonas, totalPersonas, "Inteligencia Activa")
 
     def reentrenarCarpeta(self, nombrePersona, rutasSeleccionadas = None):
         """Reentrena usando rutas elegidas manualmente o escaneando la carpeta."""
-        self.log(f"Reevaluando referencias para {nombrePersona}")
+        self.log(f"LogicaFacial - Reevaluando referencias para {nombrePersona}")
         self.listaConocidos[nombrePersona] = []
         self.rutasReferencias[nombrePersona] = []
 
@@ -217,7 +218,7 @@ class Rostros:
                 imagenesCargadas += 1
 
         self.guardarCache()
-        self.log(f"Persona {nombrePersona} reentrenada con {imagenesCargadas} imágenes")
+        self.log(f"LogicaFacial - Persona {nombrePersona} reentrenada con {imagenesCargadas} imágenes")
         return imagenesCargadas
 
     def guardarCache(self):
@@ -228,9 +229,9 @@ class Rostros:
             }
             with open(self.archivoCache, "wb") as archivo:
                 pickle.dump(datosCache, archivo)
-            self.log("Memoria actualizada en cache")
+            self.log("LogicaFacial - Memoria Actualizada en Caché")
         except Exception as error:
-            self.log(f"Error al guardar cache: {error}")
+            self.log(f"LogicaFacial - Error al guardar caché: {error}")
 
     def obtenerRutasReferencias(self, nombrePersona):
         rutas = self.rutasReferencias.get(nombrePersona, [])
@@ -271,9 +272,9 @@ class Rostros:
 
         embedding = self.extraerEmbedding(rutaImagen, validarConfianza = True)
         if embedding is None:
-            self.log(f"Imagen ignorada por baja calidad: {rutaImagen}")
+            self.log(f"LogicaFacial - Imagen ignorada por baja calidad: {rutaImagen}")
             return
 
         self.listaConocidos[nombrePersona].append(embedding)
-        self.log(f"Nuevo rostro aprendido para {nombrePersona}")
+        self.log(f"LogicaFacial - Nuevo rostro aprendido para {nombrePersona}")
         self.guardarCache()
