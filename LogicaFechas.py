@@ -1,17 +1,13 @@
 import os
 import re
 import subprocess
+import imageio_ffmpeg
 from datetime import datetime
 from typing import Any
-
 from PIL import Image
-import imageio_ffmpeg
+from Helpers import log, MESES
 
-MESES = {
-    1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril",
-    5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
-    9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"
-}
+archivoFuente = "LogicaFechas"
 
 def convertirCoordenadaGps(valores, referencia):
     try:
@@ -22,15 +18,16 @@ def convertirCoordenadaGps(valores, referencia):
         if referencia in ("S", "W"):
             decimal = -decimal
         return round(decimal, 5)
-    except Exception:
+    except Exception as error:
+        log(archivoFuente, f"Error al convertir coordenadas: {error}")
         return None
-
 
 def obtenerFechaArchivo(rutaArchivo):
     try:
         timestamp = min(os.path.getmtime(rutaArchivo), os.path.getctime(rutaArchivo))
         return datetime.fromtimestamp(timestamp)
-    except Exception:
+    except Exception as error:
+        log(archivoFuente, f"Error al obtener fecha de archivo: {error}")
         return None
 
 def crearDatosBase() -> dict[str, Any]:
@@ -41,7 +38,6 @@ def crearDatosBase() -> dict[str, Any]:
         "dispositivo": "Desconocido",
         "resolución": "-"
     }
-
 
 def obtenerMetadatosImagen(rutaArchivo):
     datos = crearDatosBase()
@@ -77,11 +73,11 @@ def obtenerMetadatosImagen(rutaArchivo):
                     lon = convertirCoordenadaGps(gpsInfo[4], gpsInfo.get(3, "E"))
                     if lat is not None and lon is not None:
                         datos["ubicación"] = f"{lat}, {lon}"
-    except Exception:
+    except Exception as error:
+        log(archivoFuente, f"Error al obtener metadatos de la imagen: {error}")
         pass
 
     return datos
-
 
 class OrganizadorFechas:
     def __init__(self):
@@ -126,7 +122,8 @@ class OrganizadorFechas:
             matchRes = re.search(r"Video:.*?(\d{3,5}x\d{3,5})", salida)
             if matchRes:
                 datos["resolución"] = matchRes.group(1).replace("x", " x ")
-        except Exception:
+        except Exception as error:
+            log(archivoFuente, f"Error al obtener metadatos del video: {error}")
             pass
 
         return datos

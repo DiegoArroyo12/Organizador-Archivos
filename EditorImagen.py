@@ -2,32 +2,24 @@ import os
 import platform
 import time
 import traceback
-from tkinter import Toplevel, Canvas, Button, messagebox, Frame, Label
 import numpy as np
-from PIL import Image, ImageTk
 import cv2
 import tempfile
 import threading
 import uuid
 import pygame
+from PIL import Image, ImageTk
 from moviepy import VideoFileClip
+from tkinter import Toplevel, Canvas, messagebox, Frame, Label
+from Helpers import crearBoton, log, COLOR_BG, COLOR_BLACK, COLOR_BORDER, COLOR_CUTTING, COLOR_OUT_SELECTION, \
+    COLOR_SELECTION, COLOR_TEXT, COLOR_ACCENT
 
 # Desactivar mensajes de FFmpeg de OpenCV
 os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"
 os.environ["OPENCV_LOG_LEVEL"] = "OFF"
 
-# Colores
-fondo = "#1c1c1e"
-fondoOscuro = "#000000"
-fondoBoton = "#007aff"
-colorTexto = "#ffffff"
-colorTextoSec = "#8e8e93"
-colorMarcoControles = "#2c2c2e"
-bordeSeleccion = "#007aff"
-colorRecorteTiempo = "#ffcc00"
-areaFueraSeleccion = "gray50"
-
 sistema = platform.system()
+archivoFuente = "EditorImagen"
 
 def formatearTiempo(segundos):
     minutos = int(segundos // 60)
@@ -88,7 +80,7 @@ class EditorImagen:
 
         self.ventana = Toplevel(ventanaPadre)
         self.ventana.title("Editar Video" if modoVideo else "Recortar Imagen")
-        self.ventana.configure(bg = fondo)
+        self.ventana.configure(bg = COLOR_BG)
         self.ventana.transient(ventanaPadre) # Ventana sobre la ventana padre
         self.ventana.grab_set() # Bloquea la interacción con la ventana padre
         self.ventana.focus_force() # Fuerza el foco del teclado a la ventana
@@ -129,7 +121,8 @@ class EditorImagen:
                 self.anchoOriginal, self.altoOriginal = self.imagenOriginal.size
                 imagenBase = self.imagenOriginal
         except Exception as error:
-            messagebox.showerror("Error", f"No se pudo cargar el archivo: {error}")
+            log(archivoFuente, f"No se pudo cargar el archivo: {error}")
+            messagebox.showerror("Error", f"No se pudo cargar el archivo")
             self.cerrarVentana()
             return
 
@@ -168,40 +161,8 @@ class EditorImagen:
             self.extraerAudioAsync()
         self.vincularEventos()
 
-    def crearBotonModerno(self, contenedorPadre, texto, comando, colorFondo = "#36393f", rutaImagen = None, tamanoImagen = (24,24), relleno = (20,12), expandir = True):
-        boton = Button(
-            contenedorPadre,
-            text = texto,
-            command = comando,
-            bg = colorFondo,
-            fg = colorTexto,
-            font = ("Segoe UI", 12, "bold"),
-            bd = 0,
-            padx = relleno[0],
-            pady = relleno[1],
-            cursor = self.cursor,
-            activebackground = colorFondo,
-            activeforeground = "white"
-        )
-
-        if rutaImagen and os.path.exists(rutaImagen):
-            try:
-                imagen = Image.open(rutaImagen).resize(tamanoImagen, Image.Resampling.LANCZOS)
-                fotoTk = ImageTk.PhotoImage(imagen)
-                boton.config(image = fotoTk, compound = "left" if texto else "center")
-                boton.image = fotoTk
-            except Exception as e: print(f"Error cargando icono {rutaImagen}: {e}")
-
-        if expandir: boton.pack(fill = 'x', padx = 15, pady = 5)
-        else : boton.pack(side = 'left', padx = 5, pady = 5)
-
-        boton.bind("<Enter>", lambda evento: boton.config(bg = self.adjust_color_lightness(colorFondo, 1.2)))
-        boton.bind("<Leave>", lambda evento: boton.config(bg = colorFondo))
-
-        return boton
-
     def construirInterfaz(self):
-        encabezado = Frame(self.ventana, bg = fondo, height = 60)
+        encabezado = Frame(self.ventana, bg = COLOR_BG, height = 60)
         encabezado.pack(fill = "x", padx = 20, pady = (10, 0))
 
         textoAyuda = (
@@ -213,21 +174,21 @@ class EditorImagen:
         Label(
             encabezado,
             text = textoAyuda,
-            bg = fondo,
-            fg = colorTexto,
+            bg = COLOR_BG,
+            fg = COLOR_TEXT,
             font = ("Segoe UI", 12)
         ).pack(side = "left", pady = 10)
 
         self.etiquetaInfo = Label(
             encabezado,
             text = "",
-            bg = fondo,
-            fg = colorTexto,
+            bg = COLOR_BG,
+            fg = COLOR_TEXT,
             font = ("Segoe UI", 14, "bold")
         )
         self.etiquetaInfo.pack(side = "right", pady = 5)
 
-        marcoLienzo = Frame(self.ventana, bg = fondoOscuro)
+        marcoLienzo = Frame(self.ventana, bg = COLOR_BLACK)
         marcoLienzo.pack(pady = 10, padx = 20)
 
         self.lienzo = Canvas(
@@ -235,53 +196,42 @@ class EditorImagen:
             width = self.anchoNuevo,
             height = self.altoNuevo,
             cursor = "crosshair",
-            bg = fondoOscuro,
+            bg = COLOR_BLACK,
             highlightthickness = 0
         )
         self.lienzo.pack()
-        self.imagenLienzoId = self.lienzo.create_image(0, 0, anchor="nw", image=self.fotoTk)
+        self.imagenLienzoId = self.lienzo.create_image(0, 0, anchor = "nw", image = self.fotoTk)
 
-        pie = Frame(self.ventana, bg=fondo)
-        pie.pack(fill="x", side="bottom", padx=20, pady=(5, 15))
+        pie = Frame(self.ventana, bg = COLOR_BG)
+        pie.pack(fill = "x", side = "bottom", padx = 20, pady = (5, 15))
 
         if self.modoVideo: self.construirControlesVideo(pie)
 
         textoBoton = "Aplicar Recorte" if self.modoVideo else "Guardar"
-        self.botonGuardar = Button(
-            pie,
-            text = textoBoton,
-            command = self.guardar,
-            bg = fondoBoton,
-            fg = colorTexto,
-            font = ("Segoe UI", 12, "bold"),
-            padx = 40,
-            pady = 12,
-            relief = "flat",
-            cursor = "hand2",
-            state = "disabled"
+        self.botonGuardar = crearBoton(
+            contenedorPadre = pie,
+            texto = textoBoton,
+            comando = self.guardar,
+            colorFondo = COLOR_ACCENT,
+            colorTexto = COLOR_TEXT,
+            fuente = ('Segoe UI', 12, 'bold'),
+            rutaImagen = 'iconos/guardar.png',
+            tamanoImagen = (24, 24),
+            relleno = (40, 12),
+            estado = 'disabled',
+            empaquetar = False
         )
-
-        if os.path.exists("iconos/guardar.png"):
-            try:
-                icono = Image.open("iconos/guardar.png").resize((24, 24), Image.Resampling.LANCZOS)
-                fotoIcono = ImageTk.PhotoImage(icono)
-                self.botonGuardar.config(image = fotoIcono, compound = "left", padx = 15)
-                self.botonGuardar.image = fotoIcono
-            except Exception as e:
-                print(f"Error al cargar imagen de botón guardar: {e}")
-                pass
-
         self.botonGuardar.pack(side = "top", pady = 5)
 
     def construirControlesVideo(self, contenedor):
-        marcoControles = Frame(contenedor, bg = colorMarcoControles, padx = 12, pady = 10)
+        marcoControles = Frame(contenedor, bg = COLOR_BORDER, padx = 12, pady = 10)
         marcoControles.pack(fill = "x", pady = (0, 8))
 
-        self.btnReproducir = self.crearBotonModerno(
+        self.btnReproducir = crearBoton(
             contenedorPadre = marcoControles,
             texto = '',
             comando = self.alternarReproduccion,
-            colorFondo = colorMarcoControles,
+            colorFondo = COLOR_BORDER,
             rutaImagen = "iconos/play.png",
             tamanoImagen = (24, 24),
             relleno = (8, 8),
@@ -292,8 +242,8 @@ class EditorImagen:
         self.lblTiempo = Label(
             marcoControles,
             text = self.obtenerTextoTiempo(),
-            bg = colorMarcoControles,
-            fg = colorTexto,
+            bg = COLOR_BORDER,
+            fg = COLOR_TEXT,
             font = ("Segoe UI", 14, "bold"),
             justify = "right"
         )
@@ -302,7 +252,7 @@ class EditorImagen:
         self.lienzoTiempo = Canvas(
             marcoControles,
             height = self.altoLineaTiempo,
-            bg = fondoOscuro,
+            bg = COLOR_BLACK,
             highlightthickness = 0,
             cursor = "hand2"
         )
@@ -356,13 +306,13 @@ class EditorImagen:
 
         # Crea los elementos gráficos una sola vez
         self.idsTiempo = {
-            "oscuroIzq": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = fondoOscuro, stipple = areaFueraSeleccion, outline = ""),
-            "oscuroDer": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = fondoOscuro, stipple = areaFueraSeleccion, outline = ""),
-            "bordeSup": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = colorRecorteTiempo, outline = ""),
-            "bordeInf": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = colorRecorteTiempo, outline = ""),
-            "manijaIzq": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = colorRecorteTiempo, outline = ""),
-            "manijaDer": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = colorRecorteTiempo, outline = ""),
-            "cabezal": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = colorTexto, outline = "")
+            "oscuroIzq": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = COLOR_BLACK, stipple = COLOR_OUT_SELECTION, outline = ""),
+            "oscuroDer": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = COLOR_BLACK, stipple = COLOR_OUT_SELECTION, outline = ""),
+            "bordeSup": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = COLOR_CUTTING, outline = ""),
+            "bordeInf": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = COLOR_CUTTING, outline = ""),
+            "manijaIzq": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = COLOR_CUTTING, outline = ""),
+            "manijaDer": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = COLOR_CUTTING, outline = ""),
+            "cabezal": self.lienzoTiempo.create_rectangle(0, 0, 0, 0, fill = COLOR_TEXT, outline = "")
         }
 
         self.mostrarFrameEnTiempo(0.0, forzarSalto = True)
@@ -472,14 +422,14 @@ class EditorImagen:
                         if self.reproduciendo:
                             pygame.mixer.music.play(start = self.tiempoActual)
             except Exception as error:
-                print(f"Error extrayendo audio en editor: {error}")
+                log(archivoFuente, f"Error extrayendo audio en editor: {error}")
             finally:
                 if self.clipAudio:
                     try:
                         self.clipAudio.close()
                         self.clipAudio = None
                     except Exception as e:
-                        print(f"Error extrayendo audio en editor (finally): {e}")
+                        log(archivoFuente, f"Error extrayendo audio en editor (finally): {e}")
                         pass
 
         threading.Thread(target = hiloAudio, daemon = True).start()
@@ -503,7 +453,8 @@ class EditorImagen:
             if self.audioListo:
                 try:
                     pygame.mixer.music.play(start = self.tiempoActual)
-                except Exception:
+                except Exception as error:
+                    log(archivoFuente, f"Error al alternar reproducción: {error}")
                     pass
 
             self.bucleReproduccion()
@@ -513,14 +464,16 @@ class EditorImagen:
         if self.idAfterVideo:
             try:
                 self.ventana.after_cancel(self.idAfterVideo)
-            except Exception:
+            except Exception as error:
+                log(archivoFuente, f"Error al detener reproducción: {error}")
                 pass
             self.idAfterVideo = None
         if self.btnReproducir:
             self.btnReproducir.config(image = self.iconoPlay)
         try:
             pygame.mixer.music.stop()
-        except Exception:
+        except Exception as error:
+            log(archivoFuente, f"Error al detener reproducción: {error}")
             pass
 
     def bucleReproduccion(self):
@@ -532,7 +485,8 @@ class EditorImagen:
             if self.audioListo:
                 try:
                     pygame.mixer.music.play(start = self.tiempoInicio)
-                except Exception:
+                except Exception as error:
+                    log(archivoFuente, f"Error en el bucle de reproducción: {error}")
                     pass
             tiempoNuevo = self.tiempoInicio
             self.tiempoBaseReloj = self.tiempoInicio
@@ -582,7 +536,7 @@ class EditorImagen:
         self.limpiarSeleccion()
         self.rectanguloId = self.lienzo.create_rectangle(
             x, y, x, y,
-            outline = bordeSeleccion,
+            outline = COLOR_SELECTION,
             width = 3
         )
 
@@ -684,8 +638,8 @@ class EditorImagen:
             for region in regiones:
                 capaId = self.lienzo.create_rectangle(
                     *region,
-                    fill = fondoOscuro,
-                    stipple = areaFueraSeleccion,
+                    fill = COLOR_BLACK,
+                    stipple = COLOR_OUT_SELECTION,
                     outline = ""
                 )
                 self.capasOscuras.append(capaId)
@@ -714,8 +668,8 @@ class EditorImagen:
             esquinaId = self.lienzo.create_oval(
                 cx - radio, cy - radio,
                 cx + radio, cy + radio,
-                fill = bordeSeleccion,
-                outline = colorTexto,
+                fill = COLOR_SELECTION,
+                outline = COLOR_TEXT,
                 width = 2
             )
             self.esquinas.append(esquinaId)
@@ -755,13 +709,15 @@ class EditorImagen:
         try:
             pygame.mixer.music.stop()
             pygame.mixer.music.unload()
-        except Exception:
+        except Exception as error:
+            log(archivoFuente, f"Error al detener audio en cerrar ventana: {error}")
             pass
 
         if self.clipAudio:
             try:
                 self.clipAudio.close()
-            except Exception:
+            except Exception as error:
+                log(archivoFuente, str(error))
                 pass
             self.clipAudio = None
 
@@ -775,7 +731,8 @@ class EditorImagen:
                         if os.path.exists(rutaAudio):
                             os.remove(rutaAudio)
                         break
-                    except Exception:
+                    except Exception as errorAudio:
+                        log(archivoFuente, str(errorAudio))
                         time.sleep(0.2)
 
             threading.Thread(target = limpiarAudio, daemon = True).start()
@@ -784,14 +741,14 @@ class EditorImagen:
             try:
                 self.capturaVideo.release()
             except Exception as e:
-                print(f"Error al cerrar video: {e}")
+                log(archivoFuente, f"Error al cerrar video: {e}")
                 pass
             self.capturaVideo = None
 
         if self.imagenOriginal:
             try: self.imagenOriginal.close()
             except Exception as e:
-                print(f"Error al cerrar imagen: {e}")
+                log(archivoFuente, f"Error al cerrar imagen: {e}")
                 pass
             self.imagenOriginal = None
 
@@ -800,14 +757,15 @@ class EditorImagen:
                 self.ventana.grab_release()
                 self.ventana.destroy()
         except Exception as e:
-            print(f"Error al cerrar ventana: {e}")
+            log(archivoFuente, f"Error al cerrar ventana: {e}")
             pass
 
     def cancelar(self, _evento = None):
         if self.modoVideo and self.alGuardar:
             try:
                 self.alGuardar(None)
-            except Exception:
+            except Exception as e:
+                log(archivoFuente, str(e))
                 pass
         self.cerrarVentana()
 
@@ -872,5 +830,5 @@ class EditorImagen:
 
         except Exception as error:
             traceback.print_exc()
-            print(f"Error - No se pudieron guardar los cambios: {error}")
+            log(archivoFuente, f"No se pudieron guardar los cambios: {error}")
             messagebox.showerror("Error", f"No se pudieron guardar los cambios")

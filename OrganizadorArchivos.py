@@ -1,4 +1,28 @@
 import os
+import warnings
+import logging
+
+# Oculta el saludo inicial de pygame
+os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
+
+# Desactiva avisos de oneDNN y logs C++ de TensorFlow (3 = solo errores fatales)
+os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
+os.environ["ABSL_MIN_LOG_LEVEL"] = "3"
+
+# Silencia advertencias de funciones deprecadas en tf_keras
+warnings.filterwarnings("ignore", category = DeprecationWarning)
+warnings.filterwarnings("ignore", category = FutureWarning)
+logging.getLogger("tensorflow").setLevel(logging.ERROR)
+logging.getLogger("absl").setLevel(logging.ERROR)
+
+# Silenciar avisos internos de TensorFlow y FFmpeg/OpenCV antes de importarlos
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '2'
+os.environ['OPENCV_FFMPEG_LOGLEVEL'] = '-8'
+os.environ['OPENCV_LOG_LEVEL'] = 'OFF'
+os.environ["OPENCV_LOG_LEVEL"] = "SILENT"
+os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"  # -8 equivale a AV_LOG_QUIET en FFmpeg
+
 import shutil
 import platform
 import uuid
@@ -9,80 +33,22 @@ import traceback
 import cv2
 import pygame
 from typing import Any
-from PIL import Image, ImageTk, ImageSequence
+from PIL import ImageSequence
 from moviepy import VideoFileClip
-from tkinter import (
-    Tk, Label, Button, filedialog, messagebox, Frame, Entry,
-    Canvas, Toplevel, StringVar, END,
-    ttk, LEFT, RIGHT, Scale
-)
+from tkinter import Tk, Label, filedialog, messagebox, Canvas, Toplevel, LEFT, RIGHT, Scale
 from pillow_heif import register_heif_opener
 
+from Helpers import *
 from LogicaFechas import OrganizadorFechas
 from LogicaRenombramiento import Renombramiento
 from LogicaFacial import Rostros, EXTENSIONES_IMAGEN, EXTENSIONES_VIDEO
 from EditorImagen import EditorImagen
 
-# Silenciar avisos internos de TensorFlow y FFmpeg/OpenCV antes de importarlos
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '2'
-os.environ['OPENCV_FFMPEG_LOGLEVEL'] = '-8'
-os.environ['OPENCV_LOG_LEVEL'] = 'OFF'
-
 # Soporte HEIC
 register_heif_opener()
 
-# Paleta de Colores
-COLOR_BG = "#202124"
-COLOR_SIDEBAR = "#2f3136"
-COLOR_CARD = "#202225"
-COLOR_SURFACE = "#40444b"
-COLOR_BTN_INACTIVE = "#36393f"
-COLOR_BTN_SEC = "#4f545c"
-COLOR_BTN_HOVER = "#585d66"
-COLOR_ACCENT = "#5865F2"
-COLOR_SUCCESS = "#3ba55c"
-COLOR_WARNING = "#faa61a"
-COLOR_DANGER = "#ed4245"
-COLOR_DANGER_ALT = "#f44336"
-COLOR_TEXT = "#ffffff"
-COLOR_TEXT_LIGHT = "#dcddde"
-COLOR_TEXT_SEC = "#b9bbbe"
-COLOR_TEXT_MUTED = "#8e8e93"
-COLOR_TEXT_DARK = "#555555"
-COLOR_BLACK = "#000000"
-
-# Fuentes
-FONT_MAIN = ("Segoe UI", 10)
-FONT_BOLD = ("Segoe UI", 11, "bold")
-FONT_LABELS = ("Arial", 12, "bold")
-FONT_DESC = ("Segoe UI", 8)
-FONT_TITLE = ("Segoe UI", 16, "bold")
-
 sistema = platform.system()
-
-def cargarIcono(ruta, tamano = (16, 16)):
-    if os.path.exists(ruta):
-        try:
-            with Image.open(ruta) as img:
-                imagen = img.resize(tamano, Image.Resampling.LANCZOS)
-                return ImageTk.PhotoImage(imagen)
-        except Exception as e:
-            print(f"Error cargando icono {ruta}: {e}")
-    return None
-
-def normalizarTexto(texto):
-    return " ".join(texto.lower().replace("_", " ").replace("-", " ").split())
-
-def ajusteBrilloColor(colorHex, factor):
-    try:
-        r, g, b = int(colorHex[1:3], 16), int(colorHex[3:5], 16), int(colorHex[5:7], 16)
-        r = min(255, int(r * factor))
-        g = min(255, int(g * factor))
-        b = min(255, int(b * factor))
-        return f"#{r:02x}{g:02x}{b:02x}"
-    except Exception as e:
-        print(f"Error ajustando color {colorHex}: {e}")
-        return colorHex
+archivoFuente = "OrganizadorArchivos"
 
 def archivoiCloudDescargando(ruta):
     if not os.path.exists(ruta): return False
@@ -95,7 +61,7 @@ def archivoiCloudDescargando(ruta):
 
     try: return os.path.getsize(ruta) > 0
     except Exception as e:
-        print(f"Error archivando descargando {ruta}: {e}")
+        log(archivoFuente, f"Error archivando descargando {ruta}: {e}")
         return False
 
 def formatearTiempo(segundos):
@@ -111,9 +77,9 @@ def limpiarArchivosTempAntiguos():
                 try:
                     os.remove(os.path.join(directorio_actual, archivo))
                 except Exception as e:
-                    print(f"No se pudo eliminar {archivo}: {e}")
+                    log(archivoFuente, f"No se pudo eliminar {archivo}: {e}")
     except Exception as e:
-        print(f"Error en limpieza inicial: {e}")
+        log(archivoFuente, f"Error en limpieza inicial: {e}")
 
 class Organizador:
     def __init__(self):
@@ -122,10 +88,10 @@ class Organizador:
 
         # Inicialización de Audio
         try: pygame.mixer.init()
-        except Exception as error: print(f"No se pudo iniciar el audio: {error}")
+        except Exception as error: log(archivoFuente, f"No se pudo iniciar el audio: {error}")
 
         # Inicialización de Archivos Importados
-        self.renombrar = Renombramiento(llamadaLog = print)
+        self.renombrar = Renombramiento()
         self.organizadorFechas = OrganizadorFechas()
         self.modoClasificacion: str = "rostros"
         self.destinosPorModo: dict[str, str] = {
@@ -205,6 +171,9 @@ class Organizador:
         self.iconoPausa = cargarIcono("iconos/pausa.png", (20, 20))
         self.iconoActivarAudio = cargarIcono("iconos/activarAudio.png", (20, 20))
         self.iconoSilenciarAudio = cargarIcono("iconos/silenciarAudio.png", (20, 20))
+        self.iconoPDF = cargarIcono("iconos/pdf.png", (120, 120))
+        self.iconoTXT = cargarIcono("iconos/txt.png", (120, 120))
+        self.iconoExcel = cargarIcono("iconos/excel.png", (120, 120))
 
         # Configuraciones de Ventana Principal
         self.ventana.title("Organizador de Archivos")
@@ -265,8 +234,8 @@ class Organizador:
         # CONFIGURACIÓN
         Label(panelIzquierdo, text = "CONFIGURACIÓN", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(pady = (20, 5), anchor = "w", padx = 15)
 
-        self.crearBoton(contenedorPadre = panelIzquierdo, texto = "Origen", comando = self.seleccionarCarpeta, colorFondo = COLOR_ACCENT, rutaImagen = "iconos/carpetaIcono.png")
-        self.crearBoton(contenedorPadre = panelIzquierdo, texto = "Destino", comando = self.carpetaPrincipalDestino, colorFondo = COLOR_ACCENT, rutaImagen = "iconos/carpetaIcono.png")
+        crearBoton(contenedorPadre = panelIzquierdo, texto = "Origen", comando = self.seleccionarCarpeta, colorFondo = COLOR_ACCENT, rutaImagen = "iconos/carpetaIcono.png")
+        crearBoton(contenedorPadre = panelIzquierdo, texto = "Destino", comando = self.carpetaPrincipalDestino, colorFondo = COLOR_ACCENT, rutaImagen = "iconos/carpetaIcono.png")
 
         # Separador
         Frame(panelIzquierdo, bg = COLOR_SURFACE, height = 2).pack(fill = 'x', padx = 15, pady = 15)
@@ -277,7 +246,7 @@ class Organizador:
         frameModo = Frame(panelIzquierdo, bg = COLOR_SIDEBAR)
         frameModo.pack(fill = "x", padx = 15, pady = (0, 10))
 
-        self.btnModoRostros = self.crearBoton(
+        self.btnModoRostros = crearBoton(
             contenedorPadre = frameModo,
             texto = "Rostros",
             comando = lambda: self.cambiarModo("rostros"),
@@ -285,7 +254,7 @@ class Organizador:
         )
         self.btnModoRostros.pack(side = "left", fill = "x", expand = True, padx = (0, 3))
 
-        self.btnModoFechas = self.crearBoton(
+        self.btnModoFechas = crearBoton(
             contenedorPadre = frameModo,
             texto = "Fechas",
             comando = lambda: self.cambiarModo("fechas"),
@@ -299,9 +268,9 @@ class Organizador:
         # ACCIONES
         Label(panelIzquierdo, text = "ACCIONES", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(pady = (5, 5), anchor = "w", padx = 15)
 
-        self.crearBoton(contenedorPadre = panelIzquierdo, texto = "Nueva Carpeta", comando = self.nuevaCarpetaPopup, colorFondo = COLOR_BTN_SEC, rutaImagen = "iconos/agregarIcono.png")
-        self.crearBoton(contenedorPadre = panelIzquierdo, texto = "Herramientas", comando = self.menuHerramientas, colorFondo = COLOR_WARNING, rutaImagen = "iconos/herramientasIcono.png")
-        self.btnDeshacer = self.crearBoton(
+        crearBoton(contenedorPadre = panelIzquierdo, texto = "Nueva Carpeta", comando = self.nuevaCarpetaPopup, colorFondo = COLOR_BTN_SEC, rutaImagen = "iconos/agregarIcono.png")
+        crearBoton(contenedorPadre = panelIzquierdo, texto = "Herramientas", comando = self.menuHerramientas, colorFondo = COLOR_WARNING, rutaImagen = "iconos/herramientasIcono.png")
+        self.btnDeshacer = crearBoton(
             contenedorPadre = panelIzquierdo,
             texto = "Deshacer Último",
             comando = self.deshacerUltimoMovimiento,
@@ -317,25 +286,80 @@ class Organizador:
 
         # ARCHIVO ACTUAL Y METADATOS
         frameArchivoActual = Frame(panelIzquierdo, bg = COLOR_CARD, padx = 10, pady = 10)
-        frameArchivoActual.pack(side = 'bottom', fill = 'x', padx = 10, pady = 20)
+        frameArchivoActual.pack(side = "bottom", fill = "x", padx = 10, pady = 20)
 
-        Label(frameArchivoActual, text = "ARCHIVO ACTUAL", bg = COLOR_CARD, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(anchor = "w", pady = (0, 5))
+        Label(frameArchivoActual, text = "ARCHIVO ACTUAL", bg = COLOR_CARD, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(side = "top", anchor = "w", pady = (0, 5))
 
-        self.lblNombreArchivo = Label(frameArchivoActual, text = "...", bg = COLOR_CARD, fg = COLOR_TEXT, font = FONT_MAIN, wraplength = 210, justify = "left")
-        self.lblNombreArchivo.pack(anchor = "w", pady = (0, 8))
-
-        self.lblMetadatos = Label(frameArchivoActual, text = "", bg = COLOR_CARD, fg = COLOR_TEXT_SEC, font = FONT_DESC, wraplength = 210, justify = "left")
-        self.lblMetadatos.pack(anchor = "w", pady = (0, 10))
-
-        btnEliminar = self.crearBoton(
+        btnEliminar = crearBoton(
             contenedorPadre = frameArchivoActual,
-            texto = "Eliminar (Supr)",
+            texto = "Eliminar",
             comando = self.eliminarArchivoActual,
             colorFondo = COLOR_DANGER,
             rutaImagen = "iconos/eliminar.png",
-            tamanoImagen = (20, 20)
+            tamanoImagen = (20, 20),
+            empaquetar = False
         )
-        btnEliminar.pack(fill = 'x')
+        btnEliminar.pack(side = "bottom", fill = "x", pady = (10, 0))
+
+        # Contenedor desplazable para nombre y metadatos
+        marcoInfoArchivo = Frame(frameArchivoActual, bg = COLOR_CARD)
+        marcoInfoArchivo.pack(side = "top", fill = "x")
+
+        canvasInfo = Canvas(marcoInfoArchivo, bg = COLOR_CARD, highlightthickness = 0, height = 60)
+        scrollInfo = ScrollAuto(
+            marcoInfoArchivo,
+            orient = "vertical",
+            command = canvasInfo.yview,
+            style = "Vertical.TScrollbar",
+            widgetHermano = canvasInfo
+        )
+        canvasInfo.configure(yscrollcommand = scrollInfo.set)
+        canvasInfo.pack(side = "left", fill = "both", expand = True)
+
+        frameTextoArchivo = Frame(canvasInfo, bg = COLOR_CARD)
+        idVentanaInfo = canvasInfo.create_window((0, 0), window = frameTextoArchivo, anchor = "nw")
+
+        self.lblNombreArchivo = Label(
+            frameTextoArchivo,
+            text = "...",
+            bg = COLOR_CARD,
+            fg = COLOR_TEXT,
+            font = FONT_MAIN,
+            wraplength = 195,
+            justify = "left"
+        )
+        self.lblNombreArchivo.pack(anchor = "w", pady = (0, 8))
+
+        self.lblMetadatos = Label(
+            frameTextoArchivo,
+            text = "",
+            bg = COLOR_CARD,
+            fg = COLOR_TEXT_SEC,
+            font = FONT_DESC,
+            wraplength = 195,
+            justify = "left"
+        )
+        self.lblMetadatos.pack(anchor = "w")
+
+        def actualizarScrollInfo(_evento = None):
+            altoMax = 140
+            altoContenido = frameTextoArchivo.winfo_reqheight()
+            canvasInfo.itemconfig(idVentanaInfo, width = canvasInfo.winfo_width())
+            canvasInfo.configure(
+                height = min(altoContenido, altoMax),
+                scrollregion = canvasInfo.bbox("all")
+            )
+
+        def scrollRuedaInfo(evento):
+            if canvasInfo.yview() != (0.0, 1.0):
+                direccion = -1 if (evento.num == 4 or evento.delta > 0) else 1
+                canvasInfo.yview_scroll(direccion, "units")
+
+        frameTextoArchivo.bind("<Configure>", actualizarScrollInfo)
+        canvasInfo.bind("<Configure>", actualizarScrollInfo)
+
+        for widgetInfo in (canvasInfo, frameTextoArchivo, self.lblNombreArchivo, self.lblMetadatos):
+            registrarAtajo(widgetInfo, ("<MouseWheel>", "<Button-4>", "<Button-5>"), scrollRuedaInfo)
 
         # PANEL CENTRAL
         panelCentral = Frame(self.ventana, bg = COLOR_BG)
@@ -346,32 +370,35 @@ class Organizador:
         self.frameImagen.pack_propagate(False)
 
         self.etiquetaElemento = Label(self.frameImagen, bg = COLOR_BLACK, text = "Sin Imagen Cargada", fg = COLOR_TEXT_DARK, font = FONT_TITLE)
-        self.etiquetaElemento.pack(fill='both', expand=True)
+        self.etiquetaElemento.pack(fill = 'both', expand = True)
 
-        frameInferior = Frame(panelCentral, bg = COLOR_BG, pady = 20, height = 80)
-        frameInferior.pack(side = 'bottom', fill = 'x')
-        frameInferior.pack_propagate(False)
+        frameInferior = Frame(panelCentral, bg = COLOR_BG)
+        frameInferior.pack(side = 'bottom', fill = 'x', pady = 15, padx = 20)
 
-        self.crearBoton(
+        crearBoton(
             contenedorPadre = frameInferior,
-            texto = "Anterior",
+            texto = " Anterior",
             comando = self.elementoAnterior,
             colorFondo = COLOR_SURFACE,
+            fuente = FONT_BUTTON,
             rutaImagen = "iconos/anterior.png",
-            tamanoImagen = (26, 26),
+            tamanoImagen = (30, 30),
+            relleno = (20, 12),
             posicionImagen = "left",
-            expandir = True
+            empaquetar = False
         ).pack(side = LEFT)
 
-        self.crearBoton(
+        crearBoton(
             contenedorPadre = frameInferior,
-            texto = "Siguiente",
+            texto = "Siguiente ",
             comando = self.elementoSiguiente,
             colorFondo = COLOR_SURFACE,
+            fuente = FONT_BUTTON,
             rutaImagen = "iconos/siguiente.png",
-            tamanoImagen = (26, 26),
+            tamanoImagen = (30, 30),
+            relleno = (20, 12),
             posicionImagen = "right",
-            expandir = True
+            empaquetar = False
         ).pack(side = RIGHT)
 
         frameInfo = Frame(frameInferior, bg = COLOR_BG)
@@ -402,14 +429,14 @@ class Organizador:
         Label(cardIA, text = "SUGERENCIA:", bg = COLOR_CARD, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(anchor = "w")
         Label(cardIA, textvariable = self.sugerenciaIA, bg = COLOR_CARD, fg = COLOR_SUCCESS, font = FONT_TITLE, wraplength = 290, justify = "left").pack(anchor = "w", pady = 2)
 
-        self.btnAccionIA = self.crearBoton(
+        self.btnAccionIA = crearBoton(
             contenedorPadre = cardIA,
             texto = "Mover Aquí",
             colorFondo = COLOR_ACCENT
         )
         self.btnAccionIA.pack_forget()
 
-        self.btnRecalcularIA = self.crearBoton(
+        self.btnRecalcularIA = crearBoton(
             contenedorPadre = cardIA,
             texto = "Recalcular Memoria IA",
             comando = self.recalcularMemoriaIA,
@@ -424,7 +451,7 @@ class Organizador:
         Label(panelDerecho, text = "MOVER A:", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(pady = (10, 5), anchor = "w", padx = 15)
 
         # BUSCADOR
-        self.entradaFiltro = self.crearBarraBusqueda(
+        self.entradaFiltro = crearBarraBusqueda(
             contenedorPadre = panelDerecho,
             alCambiar = self.aplicarFiltro,
             textoPlaceholder = "Buscar Carpeta...",
@@ -436,7 +463,7 @@ class Organizador:
         frameLista.pack(fill = "both", expand = True, padx = 5, pady = 5)
 
         self.canvas = Canvas(frameLista, bg = COLOR_SIDEBAR, highlightthickness = 0)
-        scrollbar = ttk.Scrollbar(frameLista, orient = "vertical", command = self.canvas.yview, style = "Vertical.TScrollbar")
+        scrollbar = ScrollAuto(frameLista, orient = "vertical", command = self.canvas.yview, style = "Vertical.TScrollbar", widgetHermano = self.canvas)
         self.scrollFrame = Frame(self.canvas, bg = COLOR_SIDEBAR)
 
         self.ventanaScrollID = self.canvas.create_window((0, 0), window = self.scrollFrame, anchor = "nw")
@@ -445,8 +472,8 @@ class Organizador:
         scrollbar.pack(side = "right", fill = "y")
         self.canvas.pack(side = "left", fill = "both", expand = True)
 
-        self.scrollFrame.bind("<Configure>", self.actualizarRegionScroll)
-        self.canvas.bind("<Configure>", self.actualizarRegionScroll)
+        registrarAtajo(self.scrollFrame, "<Configure>", self.actualizarRegionScroll)
+        registrarAtajo(self.canvas, "<Configure>", self.actualizarRegionScroll)
         self.mouseScrollBind(self.canvas)
 
         # Atajos Globales
@@ -458,130 +485,49 @@ class Organizador:
                 if event.widget.winfo_toplevel() == self.ventana and event.widget.winfo_class() not in ('Entry', 'Text'):
                     self.ventana.after(10, self.ventana.focus_set)
             except Exception as e:
-                print(f"Error al quitarFoco: {e}")
+                log(archivoFuente, f"Error al quitarFoco: {e}")
                 pass
 
         def atajoDeshacer(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             if self.btnDeshacer['state'] == 'normal': self.deshacerUltimoMovimiento()
 
-        self.ventana.bind('<Control-z>', atajoDeshacer)
-        self.ventana.bind('<Control-Z>', atajoDeshacer)
+        registrarAtajo(self.ventana, ('<Control-z>', '<Control-Z>'), atajoDeshacer)
 
         if sistema == 'Darwin':
-            self.ventana.bind('<Command-z>', atajoDeshacer)
-            self.ventana.bind('<Command-Z>', atajoDeshacer)
+            registrarAtajo(self.ventana, ('<Command-z>', '<Command-Z>'), atajoDeshacer)
 
         def atajoAnterior(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             self.elementoAnterior()
 
+        registrarAtajo(self.ventana, '<Left>', atajoAnterior)
+
         def atajoSiguiente(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             self.elementoSiguiente()
 
-        self.ventana.bind('<Left>', atajoAnterior)
-        self.ventana.bind('<Right>', atajoSiguiente)
+        registrarAtajo(self.ventana, '<Right>', atajoSiguiente)
+
+        def atajoNuevaCarpeta(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            self.nuevaCarpetaPopup()
+
+        registrarAtajo(self.ventana, ('<n>', '<N>'), atajoNuevaCarpeta)
+
+        def atajoHerramientas(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            self.menuHerramientas()
+
+        registrarAtajo(self.ventana, ('<h>', '<H>'), atajoHerramientas)
 
         def atajoEliminar(event = None):
-            if event and event.widget.winfo_class() in ('Entry', 'Text'):
-                return
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             self.eliminarArchivoActual()
 
-        self.ventana.bind('<Delete>', atajoEliminar)
-        self.ventana.bind('<BackSpace>', atajoEliminar)
+        registrarAtajo(self.ventana, ('<Delete>', '<BackSpace>'), atajoEliminar)
 
         self.ventana.bind_all("<Button-1>", quitarFoco)
-
-    def crearBoton(self, contenedorPadre, texto = '', comando = None, colorFondo = COLOR_BTN_INACTIVE, rutaImagen = None, tamanoImagen = (24, 24), relleno = (20, 12), expandir = True, posicionImagen = 'left'):
-        boton = Button(
-            contenedorPadre,
-            text = texto,
-            command = comando,
-            bg = colorFondo,
-            fg = COLOR_TEXT,
-            font = FONT_BOLD,
-            bd = 0,
-            padx = relleno[0],
-            pady = relleno[1],
-            cursor = self.cursor,
-            activebackground = colorFondo,
-            activeforeground = COLOR_TEXT
-        )
-
-        boton.colorBase = colorFondo
-
-        foto = cargarIcono(rutaImagen, tamanoImagen) if rutaImagen else None
-        if foto:
-            boton.config(image = foto, compound = posicionImagen if texto else "center")
-            boton.image = foto
-
-        if expandir: boton.pack(fill = 'x', padx = 15, pady = 5)
-        else: boton.pack(side = 'left', padx = 5, pady = 5)
-
-        boton.bind("<Enter>", lambda evento: boton.config(bg = ajusteBrilloColor(boton.colorBase, 1.2)))
-        boton.bind("<Leave>", lambda evento: boton.config(bg = boton.colorBase))
-
-        return boton
-
-    def crearBarraBusqueda(self, contenedorPadre, alCambiar, textoPlaceholder = "Buscar...", colorFondoMarco = COLOR_SIDEBAR, margenX = 15, margenY = (0, 10)):
-        marcoFiltro = Frame(contenedorPadre, bg = colorFondoMarco)
-        marcoFiltro.pack(fill = "x", padx = margenX, pady = margenY)
-
-        contenedorEntrada = Frame(marcoFiltro, bg = COLOR_SURFACE)
-        contenedorEntrada.pack(side = "left", fill = "x", expand = True, padx = (0, 6))
-
-        variableTexto = StringVar()
-        entrada = Entry(
-            contenedorEntrada,
-            textvariable = variableTexto,
-            bg = COLOR_SURFACE,
-            fg = COLOR_TEXT_MUTED,
-            font = FONT_MAIN,
-            bd = 0,
-            insertbackground = COLOR_TEXT,
-            relief = "flat"
-        )
-        entrada.pack(fill = "x", expand = True, padx = 10, ipady = 5)
-        entrada.insert(0, textoPlaceholder)
-
-        def alEntrar(_event):
-            if entrada.get() == textoPlaceholder:
-                entrada.delete(0, END)
-                entrada.config(fg = COLOR_TEXT)
-
-        def alSalir(_event):
-            if entrada.get() == "":
-                entrada.insert(0, textoPlaceholder)
-                entrada.config(fg = COLOR_TEXT_MUTED)
-
-        def limpiar():
-            entrada.delete(0, END)
-            entrada.config(fg = COLOR_TEXT)
-            entrada.focus()
-
-        def notificarCambio(*_args):
-            texto = variableTexto.get().lower().strip()
-            if texto == textoPlaceholder.lower():
-                texto = ""
-            alCambiar(texto)
-
-        entrada.bind("<FocusIn>", alEntrar)
-        entrada.bind("<FocusOut>", alSalir)
-        variableTexto.trace_add("write", notificarCambio)
-
-        btnLimpiar = self.crearBoton(
-            contenedorPadre = marcoFiltro,
-            comando = limpiar,
-            colorFondo = colorFondoMarco,
-            rutaImagen = "iconos/cerrar.png",
-            expandir = True
-        )
-        btnLimpiar.pack(side = "right")
-        btnLimpiar.bind("<Enter>", lambda _e: btnLimpiar.config(fg = COLOR_TEXT))
-        btnLimpiar.bind("<Leave>", lambda _e: btnLimpiar.config(fg = COLOR_TEXT_MUTED))
-
-        return entrada
 
     def actualizarRegionScroll(self, _evento = None):
         anchoCanvas = self.canvas.winfo_width()
@@ -590,12 +536,7 @@ class Organizador:
         self.canvas.configure(scrollregion = self.canvas.bbox("all"))
 
     def mouseScrollBind(self, widget):
-        widget.bind("<MouseWheel>", self.scrollMouse)
-        widget.bind("<Button-4>", self.scrollMouse)
-        widget.bind("<Button-5>", self.scrollMouse)
-        widget.bind("<Shift-MouseWheel>", self.scrollHorizontal)
-        widget.bind("<Shift-Button-4>", self.scrollHorizontal)
-        widget.bind("<Shift-Button-5>", self.scrollHorizontal)
+        registrarAtajo(widget, ("<MouseWheel>", "<Button-4>", "<Button-5>", "<Shift-MouseWheel>", "<Shift-Button-4>", "<Shift-Button-5>"), self.scrollHorizontal)
 
     def scrollMouse(self, event):
         if event.num == 4 or event.delta > 0:
@@ -730,7 +671,7 @@ class Organizador:
         self.mouseScrollBind(self.scrollFrame)
 
         for carpeta in sorted(self.carpetasDestino.keys()):
-            btnCarpeta = self.crearBoton(
+            btnCarpeta = crearBoton(
                 self.scrollFrame,
                 f"  {carpeta}",
                 comando = lambda c = carpeta: self.clasificar(c),
@@ -739,8 +680,7 @@ class Organizador:
             btnCarpeta.config(anchor = "w", padx = 8, pady = 6)
             btnCarpeta.pack(fill = 'x', padx = 2, pady = 1)
 
-            btnCarpeta.bind("<Button-3>", lambda e, c = carpeta: self.mostrarVistaPrevia(c))
-            btnCarpeta.bind("<Button-2>", lambda e, c = carpeta: self.mostrarVistaPrevia(c))
+            registrarAtajo(btnCarpeta, ("<Button-3>", "<Button-2>"), lambda c = carpeta: self.mostrarVistaPrevia(c))
             self.mouseScrollBind(btnCarpeta)
 
             def onEnter(_e, btn = btnCarpeta):
@@ -776,12 +716,16 @@ class Organizador:
 
         vistaPrevia = Toplevel(self.ventana)
         vistaPrevia.title(f"Referencias de {nombreCarpeta}")
-        vistaPrevia.configure(bg=COLOR_BG)
+        vistaPrevia.configure(bg = COLOR_BG)
         vistaPrevia.transient(self.ventana)
         vistaPrevia.grab_set()
         vistaPrevia.focus_force()
         vistaPrevia.resizable(False, False)
         vistaPrevia.bind('<Escape>', lambda e: vistaPrevia.destroy())
+
+        # Declarar la lista local y vincularla al popup para evitar que el recolector de basura libere las fotos
+        listaFotos: list[ImageTk.PhotoImage | None] = [None] * len(rutasActuales)
+        setattr(vistaPrevia, "listaFotos", listaFotos)
 
         Label(vistaPrevia, text = f"Referencias activas de {nombreCarpeta}", bg = COLOR_BG, fg = COLOR_TEXT, font = FONT_TITLE).pack(pady = (12, 6), padx = 15)
 
@@ -805,16 +749,17 @@ class Organizador:
                 title = f"Seleccionar nueva imagen para posición {indice + 1}",
                 filetypes = [("Imágenes", "*.jpg *.jpeg *.png *.webp")]
             )
+
             if not nuevaRuta: return
 
             try:
                 fotoNueva = cargarMiniatura(nuevaRuta)
                 rutasActuales[indice] = nuevaRuta
-                vistaPrevia.listaFotos[indice] = fotoNueva
+                listaFotos[indice] = fotoNueva
                 etiquetasImagen[indice].config(image = fotoNueva, text = "")
                 btnGuardar.config(state = "active", bg = COLOR_SUCCESS, text = "Guardar Cambios y Reentrenar IA")
             except Exception as e:
-                print(f"Error - No se pudo cargar la nueva imagen de referencia: {e}")
+                log(archivoFuente, f"No se pudo cargar la nueva imagen de referencia: {e}")
                 messagebox.showerror("Error", "No se pudo cargar la imagen", parent = vistaPrevia)
 
         for i, imgPath in enumerate(rutasActuales):
@@ -824,16 +769,16 @@ class Organizador:
 
             try:
                 foto = cargarMiniatura(imgPath)
-                vistaPrevia.listaFotos[i] = foto
+                listaFotos[i] = foto
                 lblImg.config(image = foto, width = 0, height = 0)
             except Exception as error:
-                print(f"Error - {error}")
+                log(archivoFuente, f"{error}")
                 lblImg.config(text = f"Error al cargar la vista previa", fg = COLOR_DANGER, width = 25, height = 12)
 
             lblImg.pack(pady = (0, 6))
             etiquetasImagen.append(lblImg)
 
-            self.crearBoton(
+            crearBoton(
                 contenedorPadre = tarjeta,
                 texto = "Cambiar",
                 comando = lambda idx = i: cambiarImagen(idx),
@@ -864,7 +809,7 @@ class Organizador:
         marcoBoton = Frame(vistaPrevia, bg = COLOR_BG)
         marcoBoton.pack(fill = 'x', pady = (6, 14))
 
-        btnGuardar = self.crearBoton(
+        btnGuardar = crearBoton(
             contenedorPadre = marcoBoton,
             texto = "Cambiar Referencias",
             comando = guardarYReentrenar,
@@ -897,7 +842,7 @@ class Organizador:
             if os.path.exists(self.ia.archivoCache):
                 try: os.remove(self.ia.archivoCache)
                 except Exception as error:
-                    print(f"Error borrando cache: {error}")
+                    log(archivoFuente, f"Error borrando caché: {error}")
 
             self.ia.listaConocidos.clear()
             if hasattr(self.ia, "rutasReferencias"): self.ia.rutasReferencias.clear()
@@ -968,7 +913,7 @@ class Organizador:
         if self.modoClasificacion == "rostros":
             self.barraCarga['value'] = 0
             self.estadoCargaTexto.set("Iniciando Motor IA...")
-            self.ia = Rostros(rutaSeleccionada, llamadaLog = print, progreso = self.actualizarBarraIA)
+            self.ia = Rostros(rutaSeleccionada, progreso = self.actualizarBarraIA)
             self.ia.cargarReferenciasAsync()
         else:
             self.estadoCargaTexto.set("Modo Fechas Activo")
@@ -991,8 +936,8 @@ class Organizador:
                 if f.lower().endswith(self.imagenValida + self.videoValido) and not f.startswith('._')
             ]
         except Exception as e:
-            print(f"Error - No se pudo leer la carpeta: {e}")
-            messagebox.showerror("Error", f"No se pudo leer la carpeta de Origen")
+            log(archivoFuente, f"No se pudo leer la carpeta: {e}")
+            messagebox.showerror("Error", f"No se pudo leer la Carpeta de Origen")
             return
 
         if not self.lista: messagebox.showerror('Info', 'Carpeta vacía de multimedia.')
@@ -1004,7 +949,7 @@ class Organizador:
         self.frameControlesVideo = Frame(self.frameImagen, bg = COLOR_CARD, pady = 6, padx = 10)
         self.frameControlesVideo.place(relx = 0.5, rely = 0.98, anchor = "s", relwidth = 0.95)
 
-        self.btnPausaVideo = self.crearBoton(
+        self.btnPausaVideo = crearBoton(
             contenedorPadre = self.frameControlesVideo,
             comando = self.alternarPausaVideo,
             colorFondo = COLOR_CARD,
@@ -1016,7 +961,7 @@ class Organizador:
         self.btnPausaVideo.pack(side = "left", padx = (0, 8))
 
         iconoAudioInicial = "iconos/activarAudio.png" if self.videoSilenciado else "iconos/silenciarAudio.png"
-        self.btnSilencioVideo = self.crearBoton(
+        self.btnSilencioVideo = crearBoton(
             contenedorPadre = self.frameControlesVideo,
             comando = self.alternarSilencioVideo,
             colorFondo = COLOR_CARD,
@@ -1070,7 +1015,9 @@ class Organizador:
                 self.btnPausaVideo.config(image = self.iconoPlay)
             if self.audioListo:
                 try: pygame.mixer.music.pause()
-                except Exception: pass
+                except Exception as error:
+                    log(archivoFuente, f"Error al obtener pausa: {error}")
+                    pass
         else:
             self.tiempoInicioReloj = time.perf_counter()
             self.videoPausado = False
@@ -1078,13 +1025,17 @@ class Organizador:
                 self.btnPausaVideo.config(image = self.iconoPausa)
             if self.audioListo:
                 try: pygame.mixer.music.unpause()
-                except Exception: pass
+                except Exception as error:
+                    log(archivoFuente, f"Error al obtener pausa: {error}")
+                    pass
 
     def alternarSilencioVideo(self, _event = None):
         self.videoSilenciado = not self.videoSilenciado
         volumen = 0.0 if self.videoSilenciado else 1.0
         try: pygame.mixer.music.set_volume(volumen)
-        except Exception: pass
+        except Exception as error:
+            log(archivoFuente, f"Error al silenciar volume: {error}")
+            pass
 
         if self.btnSilencioVideo:
             imagen = self.iconoActivarAudio if self.videoSilenciado else self.iconoSilenciarAudio
@@ -1111,7 +1062,8 @@ class Organizador:
                 pygame.mixer.music.play(start = segundoObjetivo)
                 pygame.mixer.music.set_volume(0.0 if self.videoSilenciado else 1.0)
                 if self.videoPausado: pygame.mixer.music.pause()
-            except Exception:
+            except Exception as error:
+                log(archivoFuente, f"Error al adelantar tiempo: {error}")
                 pass
 
     def mostrarContenido(self):
@@ -1124,27 +1076,24 @@ class Organizador:
         ext = os.path.splitext(contenido)[1].lower()
         nombreArchivo = os.path.basename(contenido)
 
-        def atajoRecorte(event=None):
-            if event and event.widget.winfo_class() in ('Entry', 'Text'):
-                return
-            if ext in self.imagenValida:
-                self.abrirEditor(contenido)
-            elif ext in self.videoValido:
-                self.abrirEditorVideo(contenido)
-
-        def atajoReproducir(event=None):
-            if event and event.widget.winfo_class() in ('Entry', 'Text'):
-                return
-            self.alternarPausaVideo()
-
-        def atajoSilencio(event=None):
-            if event and event.widget.winfo_class() in ('Entry', 'Text'):
-                return
-            self.alternarSilencioVideo()
+        def atajoRecorte(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            if ext in self.imagenValida: self.abrirEditor(contenido)
+            elif ext in self.videoValido: self.abrirEditorVideo(contenido)
 
         self.ventana.unbind('<r>')
         self.ventana.unbind('<R>')
+
+        def atajoReproducir(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            self.alternarPausaVideo()
+
         self.ventana.unbind('<space>')
+
+        def atajoSilencio(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            self.alternarSilencioVideo()
+
         self.ventana.unbind('<m>')
         self.ventana.unbind('<M>')
 
@@ -1160,12 +1109,11 @@ class Organizador:
             self.ventana.after(2000, self.mostrarContenido)
             return
 
-        self.ventana.bind('<r>', atajoRecorte)
-        self.ventana.bind('<R>', atajoRecorte)
+        registrarAtajo(self.ventana, ('<r>', '<R>'), atajoRecorte)
+
         if ext in self.videoValido:
             self.ventana.bind('<space>', atajoReproducir)
-            self.ventana.bind('<m>', atajoSilencio)
-            self.ventana.bind('<M>', atajoSilencio)
+            registrarAtajo(self.ventana, ('<m>', '<M>'), atajoSilencio)
 
         self.lblContador.config(text = f"{self.indiceActual + 1} / {len(self.lista)}")
         self.lblNombreArchivo.config(text = nombreArchivo)
@@ -1211,16 +1159,16 @@ class Organizador:
                         self.etiquetaElemento.config(image = foto, text = "", compound = "none")
                         self.etiquetaElemento.image = foto
 
-                btnEdit = self.crearBoton(
+                btnEdit = crearBoton(
                     contenedorPadre = self.frameImagen,
-                    texto = "Recortar Imagen (R)",
+                    texto = "Recortar Imagen",
                     comando = lambda: self.abrirEditor(contenido),
                     colorFondo = COLOR_SURFACE,
                     rutaImagen = "iconos/recortarIcono.png"
                 )
                 btnEdit.place(relx=0.95, rely=0.05, anchor="ne")
             except Exception as error:
-                print(f"No se pudo cargar la imagen: {error}")
+                log(archivoFuente, f"No se pudo cargar la imagen: {error}")
                 self.etiquetaElemento.config(
                     image = "",
                     text = f"No se pudo cargar la imagen",
@@ -1231,9 +1179,9 @@ class Organizador:
         elif ext in self.videoValido:
             self.iniciarVideoInline(contenido, anchoFrame, altoFrame)
 
-            btnCrop = self.crearBoton(
+            btnCrop = crearBoton(
                 contenedorPadre = self.frameImagen,
-                texto = "Recortar Video (R)",
+                texto = "Recortar Video",
                 comando = lambda: self.abrirEditorVideo(contenido),
                 colorFondo = COLOR_SURFACE,
                 rutaImagen = "iconos/recortarIcono.png"
@@ -1244,30 +1192,28 @@ class Organizador:
             self.ventana.unbind('<r>')
             self.ventana.unbind('<R>')
 
-            mostrarTexto = f"Este archivo es un {ext.upper()}"
-            rutaIcono = "iconos/txt.png"
-
             if ext == '.pdf':
-                mostrarTexto = "Este archivo es un PDF"
-                rutaIcono = "iconos/pdf.png"
-            elif ext in ('.xls', '.xlsx', '.csv'):
-                mostrarTexto = "Este archivo es un EXCEL"
-                rutaIcono = "iconos/excel.png"
-
-            foto_doc = cargarIcono(rutaIcono, (120, 120))
-            if foto_doc:
                 self.etiquetaElemento.config(
-                    image = foto_doc,
-                    text = f"{mostrarTexto}\n\n{nombreArchivo}",
+                    image = self.iconoPDF,
+                    text = f"Este archivo es un PDF\n\n{nombreArchivo}",
                     compound = "top",
                     font = FONT_BOLD,
                     fg = COLOR_TEXT_SEC
                 )
-                self.etiquetaElemento.image = foto_doc
+                self.etiquetaElemento.image = self.iconoPDF
+            elif ext in ('.xls', '.xlsx', '.csv'):
+                self.etiquetaElemento.config(
+                    image = self.iconoExcel,
+                    text = f"Este archivo es un EXCEL\n\n{nombreArchivo}",
+                    compound = "top",
+                    font = FONT_BOLD,
+                    fg = COLOR_TEXT_SEC
+                )
+                self.etiquetaElemento.image = self.iconoExcel
             else:
                 self.etiquetaElemento.config(
-                    image = "",
-                    text = f"{mostrarTexto}\n\n{nombreArchivo}",
+                    image = self.iconoTXT,
+                    text = f"Este archivo es un {ext.upper()}\n\n{nombreArchivo}",
                     compound = "none",
                     font = FONT_BOLD,
                     fg = COLOR_TEXT_SEC
@@ -1314,7 +1260,7 @@ class Organizador:
             if width == 0 or height == 0:
                 raise ValueError("La imagen no tiene dimensiones válidas")
         except Exception as e:
-            print(f"Error - No se puede abrir la imagen: {e}")
+            log(archivoFuente, f"No se puede abrir la imagen: {e}")
             messagebox.showerror("Error", f"No se puede abrir la imagen")
             return
 
@@ -1338,13 +1284,14 @@ class Organizador:
                     threading.Thread(target = analizarImagenEditada, daemon = True).start()
                 else:
                     self.sugerenciaIA.set("IA Inactiva" if not self.ia else "-")
-            except Exception:
+            except Exception as error:
+                log(archivoFuente, f"Error en abrir editor: {error}")
                 traceback.print_exc()
         try:
             EditorImagen(self.ventana, rutaImagen, alTerminar, modoVideo = False)
         except Exception as e:
             traceback.print_exc()
-            print(f"Error - No se puede abrir la imagen: {e}")
+            log(archivoFuente, f"No se puede abrir la imagen: {e}")
             messagebox.showerror("Error", f"No se pudo abrir el editor")
 
     def abrirEditorVideo(self, rutaVideo):
@@ -1415,14 +1362,15 @@ class Organizador:
                     self.ventana.after(0, self.mostrarContenido)
 
                 except Exception as errorProceso:
-                    mensajeError = str(errorProceso)
-                    self.ventana.after(0, lambda msg = mensajeError: messagebox.showerror("Error", f"Fallo al procesar:\n{msg}"))
+                    log(archivoFuente, f"Error al abrir editor de video: {errorProceso}")
+                    self.ventana.after(0, lambda msg = "Error en editor de video": messagebox.showerror("Error", msg))
                 finally:
                     for recurso in (clipEditado, clip):
                         if recurso:
                             try:
                                 recurso.close()
-                            except Exception:
+                            except Exception as error:
+                                log(archivoFuente, f"Error al cerrar editor de video: {error}")
                                 pass
                     if popup:
                         self.ventana.after(0, popup.destroy)
@@ -1471,8 +1419,7 @@ class Organizador:
 
                 self.btnAccionIA.config(text = textoBoton, command = ejecutarMovimientoFecha)
                 self.btnAccionIA.pack(fill = "x", pady = 5)
-                self.ventana.bind("<i>", ejecutarMovimientoFecha)
-                self.ventana.bind("<I>", ejecutarMovimientoFecha)
+                registrarAtajo(self.ventana, ("<i>", "<I>"), ejecutarMovimientoFecha)
 
             self.ventana.after(0, actualizarUiFecha)
             return
@@ -1506,7 +1453,7 @@ class Organizador:
                     else:
                         return
                 except Exception as e:
-                    print(f"Error al extraer frame de video: {e}")
+                    log(archivoFuente, f"Error al extraer frame de video: {e}")
                     return
 
             elif extension in ('.webp', '.gif'):
@@ -1519,7 +1466,7 @@ class Organizador:
                         self.registrarArchivoTemp(rutaTemporalFrame)
                         analizarImagen = rutaTemporalFrame
                 except Exception as error:
-                    print(f"Error convirtiendo imagen animada para IA: {error}")
+                    log(archivoFuente, f"Error convirtiendo imagen animada para IA: {error}")
                     return
 
             if jobID != self.currentJobID:
@@ -1548,7 +1495,7 @@ class Organizador:
                     if "Retval" in str(e) or "INTERNAL" in str(e):
                         time.sleep(0.5)
                         continue
-                    print(f"Error en análisis de IA: {e}")
+                    log(archivoFuente, f"Error en análisis de IA: {e}")
                     res = "Error en análisis"
                     break
 
@@ -1579,8 +1526,7 @@ class Organizador:
                                         self.clasificar(nombreCarpeta)
                                         self.ventana.unbind('<i>')
                                         self.ventana.unbind('<I>')
-                                self.ventana.bind('<i>', aceptarSugerenciaIA)
-                                self.ventana.bind('<I>', aceptarSugerenciaIA)
+                                registrarAtajo(self.ventana, ('<i>', '<I>'), aceptarSugerenciaIA)
                         self.sugerenciaIA.set(resultado)
                     self.ventana.after(0, actualizarIA, res)
         finally:
@@ -1631,7 +1577,7 @@ class Organizador:
                     self.btnAccionIA.pack_forget()
                     self.sugerenciaIA.set("-")
             except Exception as errorEliminacion:
-                print(f"Error - No se pudo eliminar el archivo: {errorEliminacion}")
+                log(archivoFuente, f"Error - No se pudo eliminar el archivo: {errorEliminacion}")
                 messagebox.showerror(
                     "Error de Sistema",
                     "No se pudo eliminar el archivo. Puede que esté abierto en otro programa"
@@ -1721,7 +1667,7 @@ class Organizador:
             if self.historialMovimientos and self.historialMovimientos[-1]['nombre'] == nombreArchivo:
                 self.historialMovimientos.pop()
             traceback.print_exc()
-            print(f"Error - Error al mover archivo: {e}")
+            log(archivoFuente, f"Error al mover archivo: {e}")
             messagebox.showerror('Error', f'Error al mover')
 
     def nuevaCarpetaPopup(self):
@@ -1762,11 +1708,11 @@ class Organizador:
                     self.cargarCarpetasDestino()
                     nuevaCarpeta.destroy()
                 except Exception as e:
-                    print(f"Error - Nueva Carpeta: {e}")
+                    log(archivoFuente, f"Error en Nueva Carpeta: {e}")
                     messagebox.showerror("Error", "Ocurrió un error al crear la nueva carpeta")
 
         nuevaCarpeta.bind('<Return>', confirmar)
-        btnCrear = self.crearBoton(
+        btnCrear = crearBoton(
             contenedorPadre = contenedorPrincipal,
             texto = "Crear",
             comando = confirmar,
@@ -1897,7 +1843,7 @@ class Organizador:
         ).pack(anchor = "w", padx = 4, pady = (0, 6))
 
         if self.carpetaOrigen:
-            btnOrigen = self.crearBoton(
+            btnOrigen = crearBoton(
                 marcoAcciones,
                 "Limpiar Carpeta Origen (Actual)",
                 lambda: correrProceso(self.carpetaOrigen),
@@ -1908,7 +1854,7 @@ class Organizador:
 
         if self.carpetaDestino:
             rutasDestino = list(self.carpetasDestino.values())
-            btnTodas = self.crearBoton(
+            btnTodas = crearBoton(
                 marcoAcciones,
                 "Limpiar TODAS las Subcarpetas Destino",
                 lambda: correrProceso(rutasDestino),
@@ -1947,7 +1893,7 @@ class Organizador:
                     if busquedaLimpia in normalizarTexto(nombreCarpeta):
                         listaCarpetas.insert("", END, text = nombreCarpeta, values = (nombreCarpeta,))
 
-            self.crearBarraBusqueda(
+            crearBarraBusqueda(
                 contenedorPadre = marcoSeleccion,
                 alCambiar = filtrarLista,
                 textoPlaceholder = "Buscar Carpeta...",
@@ -1959,17 +1905,16 @@ class Organizador:
             marcoLista = Frame(marcoSeleccion, bg = COLOR_SIDEBAR, padx = 2, pady = 2)
             marcoLista.pack(fill = "both", expand = True, padx = 4)
 
-            barraScroll = ttk.Scrollbar(marcoLista, orient = "vertical", style = "Vertical.TScrollbar")
             listaCarpetas = ttk.Treeview(
                 marcoLista,
                 show = "tree",
                 selectmode = "browse",
                 style = "Lista.Treeview",
-                yscrollcommand = barraScroll.set,
                 cursor = self.cursor
             )
-            barraScroll.config(command = listaCarpetas.yview)
+            barraScroll = ScrollAuto(marcoLista, orient = "vertical", command = listaCarpetas.yview, style = "Vertical.TScrollbar", widgetHermano = listaCarpetas)
             barraScroll.pack(side = "right", fill = "y")
+            listaCarpetas.configure(yscrollcommand = barraScroll.set)
             listaCarpetas.pack(side = "left", fill = "both", expand = True)
 
             for carpeta in sorted(self.carpetasDestino.keys()):
@@ -1985,7 +1930,7 @@ class Organizador:
 
             listaCarpetas.bind("<Double-Button-1>", procesarSeleccion)
 
-            btnProcesar = self.crearBoton(
+            btnProcesar = crearBoton(
                 marcoSeleccion,
                 "Procesar Selección",
                 procesarSeleccion,
@@ -2037,7 +1982,7 @@ class Organizador:
 
         except Exception as e:
             self.historialMovimientos.append(ultimo)
-            print(f"Error - No se pudo deshacer el último movimiento: {e}")
+            log(archivoFuente, f"No se pudo deshacer el último movimiento: {e}")
             messagebox.showerror('Error', f"No se pudo deshacer el último movimiento.")
 
     def iniciarVideoInline(self, rutaVideo, anchoMax, altoMax):
@@ -2085,13 +2030,14 @@ class Organizador:
                             pygame.mixer.music.pause()
                         self.audioListo = True
             except Exception as error:
-                print(f"Error en audio inline: {error}")
+                log(archivoFuente, f"Error en audio inline: {error}")
             finally:
                 if self.clipMoviePy:
                     try:
                         self.clipMoviePy.close()
                         self.clipMoviePy = None
-                    except Exception:
+                    except Exception as error:
+                        log(archivoFuente, f"Error en clipMoviePy: {error}")
                         pass
 
         threading.Thread(target = hiloAudio, daemon = True).start()
@@ -2145,14 +2091,16 @@ class Organizador:
         if self.idAfterReproduccion:
             try:
                 self.ventana.after_cancel(self.idAfterReproduccion)
-            except Exception:
+            except Exception as error:
+                log(archivoFuente, f"Error en after: {error}")
                 pass
             self.idAfterReproduccion = None
 
         if self.frameControlesVideo:
             try:
                 self.frameControlesVideo.destroy()
-            except Exception:
+            except Exception as error:
+                log(archivoFuente, f"Error en frameControlesVideo: {error}")
                 pass
             self.frameControlesVideo = None
 
@@ -2163,20 +2111,23 @@ class Organizador:
         try:
             pygame.mixer.music.stop()
             pygame.mixer.music.unload()
-        except Exception:
+        except Exception as error:
+            log(archivoFuente, f"Error en musica: {error}")
             pass
 
         if self.capVideoActual:
             try:
                 self.capVideoActual.release()
-            except Exception:
+            except Exception as error:
+                log(archivoFuente, f"Error en captura: {error}")
                 pass
             self.capVideoActual = None
 
         if self.clipMoviePy:
             try:
                 self.clipMoviePy.close()
-            except Exception:
+            except Exception as error:
+                log(archivoFuente, f"Error en clipMoviePy: {error}")
                 pass
             self.clipMoviePy = None
 
@@ -2190,7 +2141,8 @@ class Organizador:
                         if os.path.exists(rutaAudio):
                             os.remove(rutaAudio)
                         break
-                    except Exception:
+                    except Exception as errorDetener:
+                        log(archivoFuente, f"Error en limpiar: {errorDetener}")
                         time.sleep(0.2)
 
             threading.Thread(target = limpiarAudio, daemon = True).start()
@@ -2219,7 +2171,7 @@ class Organizador:
             try:
                 os.remove(ruta)
             except Exception as e:
-                print(f"No se pudo eliminar {ruta}: {e}")
+                log(archivoFuente, f"No se pudo eliminar {ruta}: {e}")
         with self.tempCleanupLock:
             self.archivosTempActivos.discard(ruta)
 
@@ -2233,7 +2185,7 @@ class Organizador:
                 try:
                     os.remove(ruta)
                 except Exception as e:
-                    print(f"No se pudo eliminar {ruta}: {e}")
+                    log(archivoFuente, f"No se pudo eliminar {ruta}: {e}")
 
     def cerrarAplicacion(self):
         try:
@@ -2241,14 +2193,16 @@ class Organizador:
             self.limpiarTemporales()
             try:
                 pygame.mixer.quit()
-            except Exception:
+            except Exception as error:
+                log(archivoFuente, f"Error al cerrar: {error}")
                 pass
         except Exception as e:
-            print(f"Error al cerrar: {e}")
+            log(archivoFuente, f"Error al cerrar: {e}")
         finally:
             try:
                 self.ventana.destroy()
-            except Exception:
+            except Exception as error:
+                log(archivoFuente, f"Error al cerrar: {error}")
                 pass
 
 

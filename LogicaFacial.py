@@ -7,9 +7,9 @@ import cv2
 import numpy as np
 from deepface import DeepFace
 from Rutas import obtenerRutaCache
+from Helpers import log, EXTENSIONES_IMAGEN, EXTENSIONES_VIDEO
 
-EXTENSIONES_IMAGEN = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.heic', '.heif', '.webp')
-EXTENSIONES_VIDEO = ('.mp4', '.avi', '.mov', '.mkv')
+archivoFuente = "LogicaFacial"
 
 def calcularDistanciaCoseno(origen, prueba):
     normaOrigen = np.linalg.norm(origen)
@@ -18,13 +18,37 @@ def calcularDistanciaCoseno(origen, prueba):
         return 1.0
     return 1.0 - (np.dot(origen, prueba) / (normaOrigen * normaPrueba))
 
+def extraerFotogramasVideo(rutaVideo):  # type: ignore[IncorrectFormatting]
+    rutasTemporales = []
+    try:
+        captura = cv2.VideoCapture(rutaVideo)
+        totalFotogramas = int(captura.get(cv2.CAP_PROP_FRAME_COUNT))
+
+        puntosExtraccion = [
+            int(totalFotogramas * 0.2),
+            int(totalFotogramas * 0.5),
+            int(totalFotogramas * 0.8)
+        ]
+
+        for punto in puntosExtraccion:
+            captura.set(cv2.CAP_PROP_POS_FRAMES, punto)
+            exito, fotograma = captura.read()
+            if exito:
+                rutaTemporal = os.path.join(tempfile.gettempdir(), f"temp_{uuid.uuid4().hex}.jpg")
+                cv2.imwrite(rutaTemporal, fotograma)
+                rutasTemporales.append(rutaTemporal)
+
+        captura.release()
+    except Exception as e:
+        log(archivoFuente, f"No se pudo procesar el video: {e}")
+
+    return rutasTemporales
 
 class Rostros:
-    def __init__(self, directorioSalida, llamadaLog = None, progreso = None):
+    def __init__(self, directorioSalida, progreso = None):
         self.directorioSalida = os.path.normpath(directorioSalida) if directorioSalida else ""
         self.listaConocidos = {}
         self.rutasReferencias = {}
-        self.llamadaLog = llamadaLog
         self.progreso = progreso
         self.estaCargando = False
         self.nombreModelo = "ArcFace"
@@ -33,12 +57,6 @@ class Rostros:
         self.umbralConfianza = 0.85
         self.limiteReferencias = 5
         self.archivoCache = obtenerRutaCache(self.directorioSalida)
-
-    def log(self, mensaje):
-        if self.llamadaLog:
-            try: self.llamadaLog(mensaje)
-            except Exception as e: print(f"LogicaFacial - Error en el log {e}")
-        else: print(mensaje)
 
     def cargarReferenciasAsync(self):
         hilo = threading.Thread(target = self.procesarCargaOptimizada, daemon = True)
@@ -56,40 +74,15 @@ class Rostros:
             if not representaciones: return None
 
             resultado = representaciones[0]
+            if isinstance(resultado, list): resultado = resultado[0]
             confianza = resultado.get("face_confidence", 1.0)
             if validarConfianza and confianza < self.umbralConfianza:
                 return None
 
             return resultado["embedding"]
         except Exception as e:
-            print(f"LogicaFacial - Error al extraerEmbedding: {e}")
+            log(archivoFuente, f"Error al extraerEmbedding: {e}")
             return None
-
-    def extraerFotogramasVideo(self, rutaVideo):
-        rutasTemporales = []
-        try:
-            captura = cv2.VideoCapture(rutaVideo)
-            totalFotogramas = int(captura.get(cv2.CAP_PROP_FRAME_COUNT))
-
-            puntosExtraccion = [
-                int(totalFotogramas * 0.2),
-                int(totalFotogramas * 0.5),
-                int(totalFotogramas * 0.8)
-            ]
-
-            for punto in puntosExtraccion:
-                captura.set(cv2.CAP_PROP_POS_FRAMES, punto)
-                exito, fotograma = captura.read()
-                if exito:
-                    rutaTemporal = os.path.join(tempfile.gettempdir(), f"temp_{uuid.uuid4().hex}.jpg")
-                    cv2.imwrite(rutaTemporal, fotograma)
-                    rutasTemporales.append(rutaTemporal)
-
-            captura.release()
-        except Exception as e:
-            self.log(f"LogicaFacial - No se pudo procesar el video: {e}")
-
-        return rutasTemporales
 
     def procesarCargaOptimizada(self):
         self.estaCargando = True
@@ -97,7 +90,7 @@ class Rostros:
         if self.progreso: self.progreso(-1, 100, "Iniciando Motor")
 
         if not self.directorioSalida or not os.path.exists(self.directorioSalida):
-            self.log(f"LogicaFacial - Carpeta destino no existe: '{self.directorioSalida}'")
+            log(archivoFuente, f"Carpeta destino no existe: '{self.directorioSalida}'")
             self.estaCargando = False
             if self.progreso: self.progreso(0, 100, "Carpeta Destino No Válida")
             return
@@ -114,7 +107,7 @@ class Rostros:
                     self.listaConocidos = datosCache
                     self.rutasReferencias = {}
 
-                self.log("LogicaFacial - Caché de Memoria Cargada")
+                log(archivoFuente, f"Caché de Memoria Cargada")
                 if self.progreso:
                     total = max(1, len(self.listaConocidos))
                     self.progreso(total, total, "Memoria Cargada")
@@ -122,9 +115,9 @@ class Rostros:
                 self.estaCargando = False
                 return
             except Exception as e:
-                self.log(f"LogicaFacial - Error leyendo caché, recalculando: {e}")
+                log(archivoFuente, f"Error leyendo caché, recalculando: {e}")
 
-        self.log(f"LogicaFacial - Iniciando motor {self.detector}")
+        log(archivoFuente, f"Iniciando motor {self.detector}")
 
         personas = [
             p for p in os.listdir(self.directorioSalida)
@@ -155,7 +148,7 @@ class Rostros:
                 if not (esImagen or esVideo):
                     continue
 
-                rutasAProcesar = [rutaArchivo] if esImagen else self.extraerFotogramasVideo(rutaArchivo)
+                rutasAProcesar = [rutaArchivo] if esImagen else extraerFotogramasVideo(rutaArchivo)
 
                 for ruta in rutasAProcesar:
                     if imagenesCargadas >= self.limiteReferencias:
@@ -174,21 +167,21 @@ class Rostros:
                             try:
                                 os.remove(rutaTemp)
                             except Exception as e:
-                                print(f"LogicaFacial - Error eliminando ruta {rutaTemp} en procesarCargaOptimizada: {e}")
+                                log(archivoFuente, f"Error eliminando ruta {rutaTemp} en procesarCargaOptimizada: {e}")
 
             if imagenesCargadas > 0:
-                self.log(f"LogicaFacial - Aprendido {nombrePersona}")
+                log(archivoFuente, f"Aprendido {nombrePersona}")
 
         self.guardarCache()
         self.estaCargando = False
-        self.log("LogicaFacial - Carga Finalizada")
+        log(archivoFuente, f"Carga Finalizada")
 
         if self.progreso:
             self.progreso(totalPersonas, totalPersonas, "Inteligencia Activa")
 
     def reentrenarCarpeta(self, nombrePersona, rutasSeleccionadas = None):
         """Reentrena usando rutas elegidas manualmente o escaneando la carpeta."""
-        self.log(f"LogicaFacial - Reevaluando referencias para {nombrePersona}")
+        log(archivoFuente, f"Reevaluando referencias para {nombrePersona}")
         self.listaConocidos[nombrePersona] = []
         self.rutasReferencias[nombrePersona] = []
 
@@ -218,7 +211,7 @@ class Rostros:
                 imagenesCargadas += 1
 
         self.guardarCache()
-        self.log(f"LogicaFacial - Persona {nombrePersona} reentrenada con {imagenesCargadas} imágenes")
+        log(archivoFuente, f"Persona {nombrePersona} reentrenada con {imagenesCargadas} imágenes")
         return imagenesCargadas
 
     def guardarCache(self):
@@ -229,9 +222,9 @@ class Rostros:
             }
             with open(self.archivoCache, "wb") as archivo:
                 pickle.dump(datosCache, archivo)
-            self.log("LogicaFacial - Memoria Actualizada en Caché")
+            log(archivoFuente, f"Memoria Actualizada en Caché")
         except Exception as error:
-            self.log(f"LogicaFacial - Error al guardar caché: {error}")
+            log(archivoFuente, f"Error al guardar caché: {error}")
 
     def obtenerRutasReferencias(self, nombrePersona):
         rutas = self.rutasReferencias.get(nombrePersona, [])
@@ -272,9 +265,9 @@ class Rostros:
 
         embedding = self.extraerEmbedding(rutaImagen, validarConfianza = True)
         if embedding is None:
-            self.log(f"LogicaFacial - Imagen ignorada por baja calidad: {rutaImagen}")
+            log(archivoFuente, f"Imagen ignorada por baja calidad: {rutaImagen}")
             return
 
         self.listaConocidos[nombrePersona].append(embedding)
-        self.log(f"LogicaFacial - Nuevo rostro aprendido para {nombrePersona}")
+        log(archivoFuente, f"Nuevo rostro aprendido para {nombrePersona}")
         self.guardarCache()

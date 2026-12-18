@@ -1,6 +1,9 @@
 import os
 import hashlib
 import stat
+from Helpers import log
+
+archivoFuente = "LogicaRenombramiento"
 
 def hashArchivo(rutaArchivo):
     hashMd5 = hashlib.md5()
@@ -9,7 +12,7 @@ def hashArchivo(rutaArchivo):
             for chunk in iter(lambda: f.read(4096), b""): hashMd5.update(chunk)
         return hashMd5.hexdigest()
     except Exception as e:
-        print(f"Error en hashArchivo: {e}")
+        log(archivoFuente, f"Error en hashArchivo: {e}")
         return None
 
 def esOculto(rutaArchivo: str) -> bool:
@@ -18,21 +21,16 @@ def esOculto(rutaArchivo: str) -> bool:
         atributos = os.stat(rutaArchivo).st_file_attributes
         if atributos & stat.FILE_ATTRIBUTE_HIDDEN: return True
     except Exception as e:
-        print(f"Error en esOculto: {e}")
+        log(archivoFuente, f"Error en esOculto: {e}")
     return False
 
 class Renombramiento:
-    def __init__(self, llamadaLog = None, progresoLlamada = None):
-        self.llamadaLog = llamadaLog
+    def __init__(self, progresoLlamada = None):
         self.progresoLlamada = progresoLlamada
-
-    def log(self, mensaje):
-        if self.llamadaLog: self.llamadaLog(mensaje)
-        else: print(mensaje)
 
     def procesarCarpeta(self, rutaCarpeta):
         if not os.path.exists(rutaCarpeta):
-            self.log(f"Error: Carpeta no existe {rutaCarpeta}")
+            log(archivoFuente, f"Error: Carpeta no existe {rutaCarpeta}")
             return
 
         # Obtener lista total de archivos para la barra
@@ -47,7 +45,7 @@ class Renombramiento:
             if self.progresoLlamada: self.progresoLlamada(100, 100)
             return
 
-        self.log(f"Procesando: {os.path.basename(rutaCarpeta)}")
+        log(archivoFuente, f"Procesando: {os.path.basename(rutaCarpeta)}")
         
         # ELIMINAR DUPLICADOS (Hashing)
         archivosOrdenados = sorted(archivos)
@@ -65,9 +63,9 @@ class Renombramiento:
                 try:
                     os.remove(rutaArchivo)
                     eliminados += 1
-                    self.log(f"Eliminado duplicado: {os.path.basename(rutaArchivo)}")
+                    log(archivoFuente, f"Eliminado duplicado: {os.path.basename(rutaArchivo)}")
                 except Exception as e:
-                    self.log(f"Error borrando: {e}")
+                    log(archivoFuente, f"Error borrando: {e}")
             else:
                 hashes[filaHash] = rutaArchivo
 
@@ -90,7 +88,9 @@ class Renombramiento:
             try:
                 os.rename(rutaAnterior, rutaTemporal)
                 listaTemporal.append(rutaTemporal)
-            except: pass
+            except Exception as error:
+                log(archivoFuente, f"Error renombrando: {error}")
+                pass
 
         # Renombrado final
         renombrados = 0
@@ -107,9 +107,13 @@ class Renombramiento:
             try:
                 os.rename(rutaTemporal, nuevaRuta)
                 renombrados += 1
-            except: pass
+            except Exception as error:
+                log(archivoFuente, f"Error renombrando: {error}")
+                pass
+
+        mensajeFinal = f"Proceso Completado. Duplicados: {eliminados}, Renombrados: {renombrados}"
             
-        self.log(f"Proceso finalizado. Duplicados: {eliminados}, Renombrados: {renombrados}")
+        log(archivoFuente, mensajeFinal)
         
         # Forzar 100%
-        if self.progresoLlamada: self.progresoLlamada(100, 100, "Completado")
+        if self.progresoLlamada: self.progresoLlamada(100, 100, mensajeFinal)
