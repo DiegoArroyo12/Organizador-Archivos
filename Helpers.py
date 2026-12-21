@@ -1,4 +1,8 @@
 import os
+import shutil
+import threading
+import time
+from contextlib import contextmanager
 from PIL import Image, ImageTk
 from tkinter import Button, END, Entry, Frame, StringVar, ttk
 from typing import Literal
@@ -44,11 +48,36 @@ MESES = {
     9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"
 }
 
+bloqueoStderr = threading.RLock()
+
 def log(fuenteLog: str, mensaje: str):
     try:
         print(f"{fuenteLog} - {mensaje}")
     except Exception as e:
         print(f"{fuenteLog} - Error en el log {e}")
+
+@contextmanager
+def silenciarSalidaC():
+    with bloqueoStderr:
+        stderrOriginal = os.dup(2)
+        try:
+            with open(os.devnull, "w") as nulo:
+                os.dup2(nulo.fileno(), 2)
+                yield
+        finally:
+            os.dup2(stderrOriginal, 2)
+            os.close(stderrOriginal)
+
+def moverArchivoSeguro(origen: str, destino: str, reintentos: int = 8, espera: float = 0.35):
+    ultimoError = None
+    for _ in range(reintentos):
+        try:
+            shutil.move(origen, destino)
+            return True
+        except PermissionError as error:
+            ultimoError = error
+            time.sleep(espera)
+    raise ultimoError
 
 def cargarIcono(ruta: str, tamano: tuple[int, int] = (16, 16)) -> ImageTk.PhotoImage | None:
     if os.path.exists(ruta):

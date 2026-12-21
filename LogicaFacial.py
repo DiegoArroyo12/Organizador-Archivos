@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from deepface import DeepFace
 from Rutas import obtenerRutaCache
-from Helpers import log, EXTENSIONES_IMAGEN, EXTENSIONES_VIDEO
+from Helpers import log, EXTENSIONES_IMAGEN, EXTENSIONES_VIDEO, silenciarSalidaC
 
 archivoFuente = "LogicaFacial"
 
@@ -20,27 +20,31 @@ def calcularDistanciaCoseno(origen, prueba):
 
 def extraerFotogramasVideo(rutaVideo):  # type: ignore[IncorrectFormatting]
     rutasTemporales = []
+    captura = None
+
     try:
-        captura = cv2.VideoCapture(rutaVideo)
-        totalFotogramas = int(captura.get(cv2.CAP_PROP_FRAME_COUNT))
+        with silenciarSalidaC():
+            captura = cv2.VideoCapture(rutaVideo)
+            totalFotogramas = int(captura.get(cv2.CAP_PROP_FRAME_COUNT))
 
-        puntosExtraccion = [
-            int(totalFotogramas * 0.2),
-            int(totalFotogramas * 0.5),
-            int(totalFotogramas * 0.8)
-        ]
+            puntosExtraccion = [
+                int(totalFotogramas * 0.2),
+                int(totalFotogramas * 0.5),
+                int(totalFotogramas * 0.8)
+            ]
 
-        for punto in puntosExtraccion:
-            captura.set(cv2.CAP_PROP_POS_FRAMES, punto)
-            exito, fotograma = captura.read()
-            if exito:
-                rutaTemporal = os.path.join(tempfile.gettempdir(), f"temp_{uuid.uuid4().hex}.jpg")
-                cv2.imwrite(rutaTemporal, fotograma)
-                rutasTemporales.append(rutaTemporal)
-
-        captura.release()
+            for punto in puntosExtraccion:
+                captura.set(cv2.CAP_PROP_POS_FRAMES, punto)
+                exito, fotograma = captura.read()
+                if exito:
+                    rutaTemporal = os.path.join(tempfile.gettempdir(), f"temp_{uuid.uuid4().hex}.jpg")
+                    cv2.imwrite(rutaTemporal, fotograma)
+                    rutasTemporales.append(rutaTemporal)
     except Exception as e:
         log(archivoFuente, f"No se pudo procesar el video: {e}")
+    finally:
+        if captura is not None:
+            captura.release()
 
     return rutasTemporales
 
@@ -211,7 +215,7 @@ class Rostros:
                 imagenesCargadas += 1
 
         self.guardarCache()
-        log(archivoFuente, f"Persona {nombrePersona} reentrenada con {imagenesCargadas} imágenes")
+        log(archivoFuente, f"{nombrePersona} reentrenada con {imagenesCargadas} imágenes")
         return imagenesCargadas
 
     def guardarCache(self):

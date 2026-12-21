@@ -12,7 +12,7 @@ from PIL import Image, ImageTk
 from moviepy import VideoFileClip
 from tkinter import Toplevel, Canvas, messagebox, Frame, Label
 from Helpers import crearBoton, log, COLOR_BG, COLOR_BLACK, COLOR_BORDER, COLOR_CUTTING, COLOR_OUT_SELECTION, \
-    COLOR_SELECTION, COLOR_TEXT, COLOR_ACCENT
+    COLOR_SELECTION, COLOR_TEXT, COLOR_ACCENT, silenciarSalidaC, FONT_LABELS, COLOR_SURFACE, FONT_BUTTON
 
 # Desactivar mensajes de FFmpeg de OpenCV
 os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"
@@ -39,6 +39,7 @@ class EditorImagen:
         self.etiquetaInfo = None
         self.botonGuardar = None
         self.cursor = 'hand2' if sistema != 'Darwin' else 'pointinghand'
+        self.anguloRotacion = 0
 
         self.ventanaPadre = ventanaPadre
         self.rutaArchivo = rutaArchivo
@@ -102,16 +103,20 @@ class EditorImagen:
         self.formatoOriginal = "WEBP"
         try:
             if self.modoVideo:
-                self.capturaVideo = cv2.VideoCapture(rutaArchivo)
-                if not self.capturaVideo.isOpened(): raise RuntimeError("No se pudo abrir el archivo de video.")
+                with silenciarSalidaC():
+                    self.capturaVideo = cv2.VideoCapture(rutaArchivo)
+                    if not self.capturaVideo.isOpened():
+                        raise RuntimeError("No se pudo abrir el archivo de video.")
 
-                self.fpsVideo = self.capturaVideo.get(cv2.CAP_PROP_FPS) or 30.0
-                self.totalFrames = int(self.capturaVideo.get(cv2.CAP_PROP_FRAME_COUNT))
-                self.duracionVideo = max(0.1, self.totalFrames / self.fpsVideo)
-                self.tiempoFin = self.duracionVideo
+                    self.fpsVideo = self.capturaVideo.get(cv2.CAP_PROP_FPS) or 30.0
+                    self.totalFrames = int(self.capturaVideo.get(cv2.CAP_PROP_FRAME_COUNT))
+                    self.duracionVideo = max(0.1, self.totalFrames / self.fpsVideo)
+                    self.tiempoFin = self.duracionVideo
 
-                exito, primerFrame = self.capturaVideo.read()
-                if not exito: raise RuntimeError("No se pudo leer el primer fotograma.")
+                    exito, primerFrame = self.capturaVideo.read()
+
+                if not exito:
+                    raise RuntimeError("No se pudo leer el primer fotograma.")
 
                 self.altoOriginal, self.anchoOriginal = primerFrame.shape[:2]
                 imagenBase = Image.fromarray(np.asarray(cv2.cvtColor(primerFrame, cv2.COLOR_BGR2RGB)))
@@ -122,21 +127,22 @@ class EditorImagen:
                 imagenBase = self.imagenOriginal
         except Exception as error:
             log(archivoFuente, f"No se pudo cargar el archivo: {error}")
-            messagebox.showerror("Error", f"No se pudo cargar el archivo")
+            messagebox.showerror("Error", "No se pudo cargar el archivo")
             self.cerrarVentana()
             return
 
         # Dimensiones de vista previa dejando espacio para la línea de tiempo en video
         margenVertical = 290 if self.modoVideo else 200
-        anchoMax = anchoVentana - 100
-        altoMax = max(250, altoVentana - margenVertical)
-        proporcion = min(anchoMax / self.anchoOriginal, altoMax / self.altoOriginal)
+        self.anchoMaxPrev = anchoVentana - 100
+        self.altoMaxPrev = max(250, altoVentana - margenVertical)
+        proporcion = min(self.anchoMaxPrev / self.anchoOriginal, self.altoMaxPrev / self.altoOriginal)
         self.anchoNuevo = max(1, int(self.anchoOriginal * proporcion))
         self.altoNuevo = max(1, int(self.altoOriginal * proporcion))
         self.escalaX = self.anchoOriginal / self.anchoNuevo
         self.escalaY = self.altoOriginal / self.altoNuevo
 
         imagenPrevia = imagenBase.resize((self.anchoNuevo, self.altoNuevo), Image.Resampling.LANCZOS)
+        self.imagenPreviaBase = imagenBase.resize((self.anchoNuevo, self.altoNuevo), Image.Resampling.LANCZOS)
         self.fotoTk = ImageTk.PhotoImage(imagenPrevia)
 
         # Variables de estado de selección espacial
@@ -176,7 +182,7 @@ class EditorImagen:
             text = textoAyuda,
             bg = COLOR_BG,
             fg = COLOR_TEXT,
-            font = ("Segoe UI", 12)
+            font = FONT_LABELS
         ).pack(side = "left", pady = 10)
 
         self.etiquetaInfo = Label(
@@ -184,7 +190,7 @@ class EditorImagen:
             text = "",
             bg = COLOR_BG,
             fg = COLOR_TEXT,
-            font = ("Segoe UI", 14, "bold")
+            font = FONT_LABELS
         )
         self.etiquetaInfo.pack(side = "right", pady = 5)
 
@@ -207,21 +213,36 @@ class EditorImagen:
 
         if self.modoVideo: self.construirControlesVideo(pie)
 
+        marcoAcciones = Frame(pie, bg = COLOR_BG)
+        marcoAcciones.pack(side = "top", pady = 5)
+
+        crearBoton(
+            contenedorPadre = marcoAcciones,
+            comando = self.rotar,
+            colorFondo = COLOR_SURFACE,
+            colorTexto = COLOR_TEXT,
+            fuente = FONT_BUTTON,
+            rutaImagen = "iconos/rotar.png",
+            tamanoImagen = (60, 60),
+            relleno = (18, 12),
+            empaquetar = False
+        ).pack(side = "left", padx = 6)
+
         textoBoton = "Aplicar Recorte" if self.modoVideo else "Guardar"
         self.botonGuardar = crearBoton(
-            contenedorPadre = pie,
+            contenedorPadre = marcoAcciones,
             texto = textoBoton,
             comando = self.guardar,
             colorFondo = COLOR_ACCENT,
             colorTexto = COLOR_TEXT,
-            fuente = ('Segoe UI', 12, 'bold'),
+            fuente = FONT_BUTTON,
             rutaImagen = 'iconos/guardar.png',
             tamanoImagen = (24, 24),
             relleno = (40, 12),
             estado = 'disabled',
             empaquetar = False
         )
-        self.botonGuardar.pack(side = "top", pady = 5)
+        self.botonGuardar.pack(side = "left", padx = 6)
 
     def construirControlesVideo(self, contenedor):
         marcoControles = Frame(contenedor, bg = COLOR_BORDER, padx = 12, pady = 10)
@@ -337,7 +358,7 @@ class EditorImagen:
         if self.lblTiempo:
             self.lblTiempo.config(text = self.obtenerTextoTiempo())
 
-    def mostrarFrameEnTiempo(self, segundos, forzarSalto=False):
+    def mostrarFrameEnTiempo(self, segundos, forzarSalto = False):
         if not self.capturaVideo:
             return
 
@@ -360,7 +381,8 @@ class EditorImagen:
 
         if exito and frame is not None:
             self.frameActualIdx = frameObjetivo
-            frameRedeem = cv2.resize(frame, (self.anchoNuevo, self.altoNuevo), interpolation = cv2.INTER_LINEAR)
+            frameRotado = self.aplicarRotacionFrame(frame)
+            frameRedeem = cv2.resize(frameRotado, (self.anchoNuevo, self.altoNuevo), interpolation = cv2.INTER_LINEAR)
             frameRgb = cv2.cvtColor(frameRedeem, cv2.COLOR_BGR2RGB)
             self.fotoTk = ImageTk.PhotoImage(Image.fromarray(np.asarray(frameRgb)))
             self.lienzo.itemconfig(self.imagenLienzoId, image = self.fotoTk)
@@ -497,11 +519,58 @@ class EditorImagen:
         self.dibujarLineaTiempo()
         self.idAfterVideo = self.ventana.after(15, self.bucleReproduccion)
 
+    def recalcularDimensiones(self, anchoReal, altoReal):
+        proporcion = min(self.anchoMaxPrev / anchoReal, self.altoMaxPrev / altoReal)
+        self.anchoNuevo = max(1, int(anchoReal * proporcion))
+        self.altoNuevo = max(1, int(altoReal * proporcion))
+        self.escalaX = anchoReal / self.anchoNuevo
+        self.escalaY = altoReal / self.altoNuevo
+
+    def aplicarRotacionImagen(self, imagen):
+        if self.anguloRotacion == 90:
+            return imagen.transpose(Image.Transpose.ROTATE_270)
+        if self.anguloRotacion == 180:
+            return imagen.transpose(Image.Transpose.ROTATE_180)
+        if self.anguloRotacion == 270:
+            return imagen.transpose(Image.Transpose.ROTATE_90)
+        return imagen
+
+    def aplicarRotacionFrame(self, frame):
+        if self.anguloRotacion == 90:
+            return cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+        if self.anguloRotacion == 180:
+            return cv2.rotate(frame, cv2.ROTATE_180)
+        if self.anguloRotacion == 270:
+            return cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        return frame
+
+    def rotar(self):
+        self.anguloRotacion = (self.anguloRotacion + 90) % 360
+        self.limpiarSeleccion()
+
+        if self.anguloRotacion in (90, 270):
+            anchoActual, altoActual = self.altoOriginal, self.anchoOriginal
+        else:
+            anchoActual, altoActual = self.anchoOriginal, self.altoOriginal
+
+        self.recalcularDimensiones(anchoActual, altoActual)
+        self.lienzo.config(width = self.anchoNuevo, height = self.altoNuevo)
+
+        if self.modoVideo:
+            self.mostrarFrameEnTiempo(self.tiempoActual, forzarSalto = True)
+        else:
+            imagenRotada = self.aplicarRotacionImagen(self.imagenOriginal)
+            imagenPrevia = imagenRotada.resize((self.anchoNuevo, self.altoNuevo), Image.Resampling.LANCZOS)
+            self.fotoTk = ImageTk.PhotoImage(imagenPrevia)
+            self.lienzo.itemconfig(self.imagenLienzoId, image = self.fotoTk)
+
+        self.actualizarEstadoGuardar()
+
     def tieneRecorteDuracion(self):
         return self.modoVideo and (self.tiempoInicio > 0.05 or self.tiempoFin < self.duracionVideo - 0.05)
 
     def actualizarEstadoGuardar(self):
-        hayCambios = bool(self.rectanguloId) or self.tieneRecorteDuracion()
+        hayCambios = bool(self.rectanguloId) or self.tieneRecorteDuracion() or self.anguloRotacion != 0
         self.botonGuardar.config(state = "normal" if hayCambios else "disabled")
 
     def alPresionarEnter(self, _evento = None):
@@ -770,11 +839,12 @@ class EditorImagen:
         self.cerrarVentana()
 
     def guardar(self):
-        if not self.rectanguloId:
-            messagebox.showwarning("Advertencia", "Primero selecciona un área.")
-            return
-
         try:
+            if self.anguloRotacion in (90, 270):
+                anchoLimite, altoLimite = self.altoOriginal, self.anchoOriginal
+            else:
+                anchoLimite, altoLimite = self.anchoOriginal, self.altoOriginal
+
             coordsReales = None
             if self.rectanguloId:
                 coords: list[float] = self.lienzo.coords(self.rectanguloId)
@@ -784,51 +854,56 @@ class EditorImagen:
                     if (x2 - x1) >= 5 and (y2 - y1) >= 5:
                         realX1 = max(0, int(x1 * self.escalaX))
                         realY1 = max(0, int(y1 * self.escalaY))
-                        realX2 = min(self.anchoOriginal, int(x2 * self.escalaX))
-                        realY2 = min(self.altoOriginal, int(y2 * self.escalaY))
+                        realX2 = min(anchoLimite, int(x2 * self.escalaX))
+                        realY2 = min(altoLimite, int(y2 * self.escalaY))
                         if realX2 > realX1 and realY2 > realY1:
                             coordsReales = (realX1, realY1, realX2, realY2)
 
             if self.modoVideo:
-                if not coordsReales and not self.tieneRecorteDuracion():
-                    messagebox.showwarning("Advertencia", "Selecciona un recorte de duración o de tamaño.")
+                if not coordsReales and not self.tieneRecorteDuracion() and self.anguloRotacion == 0:
+                    messagebox.showwarning("Advertencia", "Realiza un recorte o rotación antes de aplicar.")
                     return
 
                 datosEdicion = {
                     "coords": coordsReales,
                     "inicio": round(self.tiempoInicio, 2),
                     "fin": round(self.tiempoFin, 2),
-                    "recortarTiempo": self.tieneRecorteDuracion()
+                    "recortarTiempo": self.tieneRecorteDuracion(),
+                    "rotación": self.anguloRotacion
                 }
                 self.cerrarVentana()
                 if self.alGuardar:
                     self.alGuardar(datosEdicion)
                 return
 
-            if not coordsReales:
-                messagebox.showwarning("Advertencia", "Primero selecciona un área válida.")
+            if not coordsReales and self.anguloRotacion == 0:
+                messagebox.showwarning("Advertencia", "Primero selecciona un área o rota la imagen.")
                 return
 
             if not self.imagenOriginal or not os.path.exists(self.rutaArchivo):
                 raise FileNotFoundError(f"Archivo no disponible: {self.rutaArchivo}")
 
-            imagenRecortada = self.imagenOriginal.crop(coordsReales)
+            imagenFinal = self.aplicarRotacionImagen(self.imagenOriginal)
+            if coordsReales:
+                imagenFinal = imagenFinal.crop(coordsReales)
+
             self.imagenOriginal.close()
             self.imagenOriginal = None
 
             try:
-                imagenRecortada.save(self.rutaArchivo, format=self.formatoOriginal)
+                imagenFinal.save(self.rutaArchivo, format = self.formatoOriginal)
             except PermissionError:
                 rutaTemporal = f"{self.rutaArchivo}.tmp"
-                imagenRecortada.save(rutaTemporal, format=self.formatoOriginal)
+                imagenFinal.save(rutaTemporal, format = self.formatoOriginal)
                 os.replace(rutaTemporal, self.rutaArchivo)
 
             self.cerrarVentana()
-            messagebox.showinfo("Guardado", "Recorte Completado")
+            messagebox.showinfo("Guardado", "Cambios aplicados correctamente")
 
-            if self.alGuardar: self.alGuardar()
+            if self.alGuardar:
+                self.alGuardar()
 
         except Exception as error:
             traceback.print_exc()
             log(archivoFuente, f"No se pudieron guardar los cambios: {error}")
-            messagebox.showerror("Error", f"No se pudieron guardar los cambios")
+            messagebox.showerror("Error", "No se pudieron guardar los cambios")

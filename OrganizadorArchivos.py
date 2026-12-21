@@ -2,6 +2,8 @@ import os
 import warnings
 import logging
 
+import gc
+
 # Oculta el saludo inicial de pygame
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 
@@ -23,18 +25,15 @@ os.environ['OPENCV_LOG_LEVEL'] = 'OFF'
 os.environ["OPENCV_LOG_LEVEL"] = "SILENT"
 os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"  # -8 equivale a AV_LOG_QUIET en FFmpeg
 
-import shutil
 import platform
 import uuid
-import time
 import tempfile
-import threading
 import traceback
 import cv2
 import pygame
 from typing import Any
 from PIL import ImageSequence
-from moviepy import VideoFileClip
+from moviepy import VideoFileClip, vfx
 from tkinter import Tk, Label, filedialog, messagebox, Canvas, Toplevel, LEFT, RIGHT, Scale
 from pillow_heif import register_heif_opener
 
@@ -123,6 +122,7 @@ class Organizador:
         self.videoValido = EXTENSIONES_VIDEO
         self.historialMovimientos = []
         self.MAX_HISTORIAL = 50
+        self.carpetaSugeridaActual = None
 
         # Variables Editables
         self.btnModoRostros = None
@@ -432,9 +432,12 @@ class Organizador:
         self.btnAccionIA = crearBoton(
             contenedorPadre = cardIA,
             texto = "Mover Aquí",
+            fuente = FONT_BUTTON,
             colorFondo = COLOR_ACCENT
         )
         self.btnAccionIA.pack_forget()
+
+        registrarAtajo(self.btnAccionIA, ("<Button-3>", "<Button-2>"), self.vistaPreviaSugerencia)
 
         self.btnRecalcularIA = crearBoton(
             contenedorPadre = cardIA,
@@ -555,6 +558,7 @@ class Organizador:
 
         self.modoClasificacion = nuevoModo
         self.carpetaDestino = self.destinosPorModo[nuevoModo]
+        self.carpetaSugeridaActual = None
 
         self.btnAccionIA.pack_forget()
         self.ventana.unbind("<i>")
@@ -693,6 +697,10 @@ class Organizador:
             btnCarpeta.bind("<Leave>", onLeave, add = '+')
 
         self.actualizarRegionScroll()
+
+    def vistaPreviaSugerencia(self, _evento = None):
+        if self.carpetaSugeridaActual:
+            self.mostrarVistaPrevia(self.carpetaSugeridaActual)
 
     def mostrarVistaPrevia(self, nombreCarpeta):
         rutaCarpeta = self.carpetasDestino[nombreCarpeta]
@@ -1052,7 +1060,8 @@ class Organizador:
         segundoObjetivo = max(0.0, min(segundoObjetivo, self.duracionVideo))
         frameObjetivo = int(segundoObjetivo * self.fpsVideo)
 
-        self.capVideoActual.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
+        if frameObjetivo > self.ultimoFrameMostrado + 1:
+            self.capVideoActual.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
         self.tiempoBaseVideo = segundoObjetivo
         self.tiempoInicioReloj = time.perf_counter()
         self.ultimoFrameMostrado = -1
@@ -1219,6 +1228,7 @@ class Organizador:
                     fg = COLOR_TEXT_SEC
                 )
 
+        self.carpetaSugeridaActual = None
         self.btnAccionIA.pack_forget()
 
         if self.modoClasificacion == "fechas" or self.ia:
@@ -1310,6 +1320,7 @@ class Organizador:
             inicio = datos.get("inicio", 0.0)
             fin = datos.get("fin", 0.0)
             recortarTiempo = datos.get("recortarTiempo", False)
+            rotacion = datos.get("rotación", 0)
 
             def procesar():
                 popup = None
@@ -1329,9 +1340,8 @@ class Organizador:
                         fg = COLOR_TEXT
                     ).pack(pady = 35)
 
-                    carpeta = os.path.dirname(rutaVideo)
                     nombreBase = os.path.basename(rutaVideo)
-                    rutaSalidaTemp = os.path.join(carpeta, f"temp_edit_{nombreBase}")
+                    rutaSalidaTemp = os.path.join(tempfile.gettempdir(), f"temp_edit_{uuid.uuid4().hex}_{nombreBase}")
 
                     clip = VideoFileClip(rutaVideo)
                     clipEditado = clip
@@ -1339,6 +1349,9 @@ class Organizador:
                     if recortarTiempo:
                         finSeguro = min(fin, clip.duration)
                         clipEditado = clipEditado.subclipped(inicio, finSeguro)
+
+                    if rotacion:
+                        clipEditado = clipEditado.with_effects([vfx.Rotate(-rotacion)])
 
                     if coords:
                         x1, y1, x2, y2 = coords
@@ -1354,9 +1367,11 @@ class Organizador:
                     if clipEditado is not clip:
                         clipEditado.close()
                     clip.close()
+                    clipEditado = None
+                    clip = None
+                    gc.collect()
 
-                    time.sleep(0.4)
-                    shutil.move(rutaSalidaTemp, rutaVideo)
+                    moverArchivoSeguro(rutaSalidaTemp, rutaVideo)
 
                     self.ventana.after(0, lambda: messagebox.showinfo("Éxito", "Video Editado Correctamente."))
                     self.ventana.after(0, self.mostrarContenido)
@@ -1396,13 +1411,15 @@ class Organizador:
 
                 if not anio or not mesAnio or not self.carpetaDestino:
                     self.btnAccionIA.pack_forget()
+                    self.carpetaSugeridaActual = None
                     self.ventana.unbind("<i>")
                     self.ventana.unbind("<I>")
                     return
 
                 claveCarpeta = f"{anio} / {mesAnio}"
                 existeCarpeta = claveCarpeta in self.carpetasDestino
-                textoBoton = f"Mover a: {claveCarpeta} (I)" if existeCarpeta else f"Crear y Mover a: {claveCarpeta} (I)"
+                self.carpetaSugeridaActual = claveCarpeta
+                textoBoton = f"Mover a: {claveCarpeta}" if existeCarpeta else f"Crear y Mover a: {claveCarpeta}"
 
                 def ejecutarMovimientoFecha(event = None):
                     if event and event.widget.winfo_class() in ("Entry", "Text"): return
@@ -1437,17 +1454,18 @@ class Organizador:
             extension = os.path.splitext(rutaImagen)[1].lower()
 
             if extension in self.videoValido:
+                captura = None
                 try:
-                    cap = cv2.VideoCapture(rutaImagen)
-                    length = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-                    if length > 10:
-                        cap.set(cv2.CAP_PROP_POS_FRAMES, int(length * 0.15))
-                    ret, frame = cap.read()
-                    cap.release()
+                    with silenciarSalidaC():
+                        captura = cv2.VideoCapture(rutaImagen)
+                        length = int(captura.get(cv2.CAP_PROP_FRAME_COUNT))
+                        if length > 10:
+                            captura.set(cv2.CAP_PROP_POS_FRAMES, int(length * 0.15))
+                        exito, fotograma = captura.read()
 
-                    if ret:
+                    if exito:
                         rutaTemporalFrame = f"temp_frame_{uuid.uuid4().hex}.jpg"
-                        cv2.imwrite(rutaTemporalFrame, frame)
+                        cv2.imwrite(rutaTemporalFrame, fotograma)
                         self.registrarArchivoTemp(rutaTemporalFrame)
                         analizarImagen = rutaTemporalFrame
                     else:
@@ -1455,6 +1473,9 @@ class Organizador:
                 except Exception as e:
                     log(archivoFuente, f"Error al extraer frame de video: {e}")
                     return
+                finally:
+                    if captura is not None:
+                        captura.release()
 
             elif extension in ('.webp', '.gif'):
                 try:
@@ -1510,13 +1531,15 @@ class Organizador:
                     def actualizarIA(resultado: str):
                         if any(k in resultado for k in ("Desconocido", "No detecto", "Rostro No Visible", "Error")):
                             self.btnAccionIA.pack_forget()
+                            self.carpetaSugeridaActual = None
                             self.ventana.unbind('<i>')
                             self.ventana.unbind('<I>')
                         else:
                             nombreCarpeta = resultado.split(" (")[0]
                             if nombreCarpeta in self.carpetasDestino:
                                 self.btnRecalcularIA.pack(fill = 'x', pady = 5)
-                                self.btnAccionIA.config(text = f"Mover a: {nombreCarpeta} (I)", command = lambda: self.clasificar(nombreCarpeta))
+                                self.carpetaSugeridaActual = nombreCarpeta
+                                self.btnAccionIA.config(text = f"Mover a: {nombreCarpeta}", command = lambda: self.clasificar(nombreCarpeta))
                                 self.btnAccionIA.pack(fill = 'x', pady = 5)
 
                                 def aceptarSugerenciaIA(event = None):
@@ -1575,6 +1598,7 @@ class Organizador:
                     self.lblNombreArchivo.config(text = "...")
                     self.lblMetadatos.config(text = "")
                     self.btnAccionIA.pack_forget()
+                    self.carpetaSugeridaActual = None
                     self.sugerenciaIA.set("-")
             except Exception as errorEliminacion:
                 log(archivoFuente, f"Error - No se pudo eliminar el archivo: {errorEliminacion}")
@@ -1638,7 +1662,7 @@ class Organizador:
             if len(self.historialMovimientos) > self.MAX_HISTORIAL:
                 self.historialMovimientos.pop(0)
 
-            shutil.move(contenido, destino)
+            moverArchivoSeguro(contenido, destino)
 
             extension = os.path.splitext(contenido)[1].lower()
             if self.modoClasificacion == "rostros" and self.ia and extension in self.imagenValida:
@@ -1661,6 +1685,7 @@ class Organizador:
                 self.lblNombreArchivo.config(text = "...")
                 self.lblMetadatos.config(text = "")
                 self.sugerenciaIA.set("-")
+                self.carpetaSugeridaActual = None
                 self.btnAccionIA.pack_forget()
 
         except Exception as e:
@@ -1965,7 +1990,7 @@ class Organizador:
                     self.historialMovimientos.append(ultimo)
                     return
 
-            shutil.move(archivoActual, rutaOrigen)
+            moverArchivoSeguro(archivoActual, rutaOrigen)
 
             if self.carpetaOrigen == ultimo['origen']:
                 self.cargarElementos()
@@ -1986,7 +2011,9 @@ class Organizador:
             messagebox.showerror('Error', f"No se pudo deshacer el último movimiento.")
 
     def iniciarVideoInline(self, rutaVideo, anchoMax, altoMax):
-        self.capVideoActual = cv2.VideoCapture(rutaVideo)
+        with silenciarSalidaC():
+            self.capVideoActual = cv2.VideoCapture(rutaVideo)
+
         if not self.capVideoActual.isOpened():
             self.etiquetaElemento.config(text = "Video sin vista previa", image = "", compound = "none", fg = COLOR_TEXT_DARK)
             return
@@ -2038,7 +2065,6 @@ class Organizador:
                         self.clipMoviePy = None
                     except Exception as error:
                         log(archivoFuente, f"Error en clipMoviePy: {error}")
-                        pass
 
         threading.Thread(target = hiloAudio, daemon = True).start()
 
@@ -2059,14 +2085,15 @@ class Organizador:
             frameObjetivo = int(tiempoActual * self.fpsVideo)
 
             if frameObjetivo != self.ultimoFrameMostrado:
-                if frameObjetivo > self.ultimoFrameMostrado + 1:
-                    self.capVideoActual.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
+                with silenciarSalidaC():
+                    if frameObjetivo > self.ultimoFrameMostrado + 1:
+                        self.capVideoActual.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
+                    exito, frame = self.capVideoActual.read()
 
-                exito, frame = self.capVideoActual.read()
                 if exito:
                     self.ultimoFrameMostrado = frameObjetivo
-                    frameRedeem = cv2.resize(frame, (anchoDestino, altoDestino), interpolation = cv2.INTER_LINEAR)
-                    frameRgb: Any = cv2.cvtColor(frameRedeem, cv2.COLOR_BGR2RGB)
+                    frameRedim = cv2.resize(frame, (anchoDestino, altoDestino), interpolation = cv2.INTER_LINEAR)
+                    frameRgb: Any = cv2.cvtColor(frameRedim, cv2.COLOR_BGR2RGB)
                     foto = ImageTk.PhotoImage(Image.fromarray(frameRgb))
 
                     self.etiquetaElemento.config(image = foto, text = "", compound = "none")
@@ -2075,7 +2102,8 @@ class Organizador:
             if not self.arrastrandoBarra and self.barraProgresoVideo:
                 self.barraProgresoVideo.set(tiempoActual)
             if self.lblTiempoVideo:
-                self.lblTiempoVideo.config(text = f"{formatearTiempo(tiempoActual)} / {formatearTiempo(self.duracionVideo)}")
+                self.lblTiempoVideo.config(
+                    text = f"{formatearTiempo(tiempoActual)} / {formatearTiempo(self.duracionVideo)}")
 
             self.idAfterReproduccion = self.ventana.after(15, actualizarFrame)
 
