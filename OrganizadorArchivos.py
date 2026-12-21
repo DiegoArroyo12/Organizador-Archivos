@@ -34,7 +34,7 @@ import pygame
 from typing import Any
 from PIL import ImageSequence
 from moviepy import VideoFileClip, vfx
-from tkinter import Tk, Label, filedialog, messagebox, Canvas, Toplevel, LEFT, RIGHT, Scale
+from tkinter import Tk, Label, filedialog, messagebox, Canvas, Toplevel, LEFT, RIGHT, Scale, Text
 from pillow_heif import register_heif_opener
 
 from Helpers import *
@@ -202,6 +202,18 @@ class Organizador:
             width = 10
         )
         estilo.map("Vertical.TScrollbar", background = [("active", COLOR_ACCENT), ("pressed", COLOR_ACCENT)])
+        estilo.configure(
+            "Horizontal.TScrollbar",
+            gripcount = 0,
+            background = COLOR_BTN_INACTIVE,
+            darkcolor = COLOR_BTN_INACTIVE,
+            lightcolor = COLOR_BTN_INACTIVE,
+            troughcolor = COLOR_SIDEBAR,
+            bordercolor = COLOR_SIDEBAR,
+            arrowcolor = COLOR_TEXT_MUTED
+        )
+        estilo.map("Horizontal.TScrollbar", background = [("active", COLOR_ACCENT), ("pressed", COLOR_ACCENT)])
+
         estilo.configure(
             "green.Horizontal.TProgressbar",
             troughcolor = COLOR_SURFACE,
@@ -539,7 +551,8 @@ class Organizador:
         self.canvas.configure(scrollregion = self.canvas.bbox("all"))
 
     def mouseScrollBind(self, widget):
-        registrarAtajo(widget, ("<MouseWheel>", "<Button-4>", "<Button-5>", "<Shift-MouseWheel>", "<Shift-Button-4>", "<Shift-Button-5>"), self.scrollHorizontal)
+        registrarAtajo(widget, ("<MouseWheel>", "<Button-4>", "<Button-5>"), self.scrollMouse)
+        registrarAtajo(widget, ("<Shift-MouseWheel>", "<Shift-Button-4>", "<Shift-Button-5>"), self.scrollHorizontal)
 
     def scrollMouse(self, event):
         if event.num == 4 or event.delta > 0:
@@ -1787,15 +1800,28 @@ class Organizador:
         marcoProgreso = Frame(ventanaHerramientas, bg = COLOR_CARD, padx = 15, pady = 12)
         marcoProgreso.pack(side = "bottom", fill = "x", padx = 20, pady = (10, 18))
 
-        etiquetaEstado = Label(
-            marcoProgreso,
-            text="Esperando...",
+        marcoEstado = Frame(marcoProgreso, bg = COLOR_CARD)
+        marcoEstado.pack(fill = "x", pady = (0, 6))
+
+        etiquetaEstado = Text(
+            marcoEstado,
+            height = 1,
             bg = COLOR_CARD,
             fg = COLOR_TEXT_MUTED,
             font = FONT_BOLD,
-            anchor = "w"
+            wrap = "none",
+            bd = 0,
+            highlightthickness = 0,
+            relief = "flat",
+            cursor = "arrow"
         )
-        etiquetaEstado.pack(fill = "x", pady = (0, 6))
+        etiquetaEstado.pack(side = "top", fill = "x")
+
+        scrollbar = ScrollAuto(marcoEstado, orient = "horizontal", command = etiquetaEstado.xview, style = "Horizontal.TScrollbar", widgetHermano = etiquetaEstado)
+        etiquetaEstado.config(xscrollcommand = scrollbar.set)
+
+        etiquetaEstado.insert("1.0", "Esperando...")
+        etiquetaEstado.config(state = "disabled")
 
         barraProgreso = ttk.Progressbar(
             marcoProgreso,
@@ -1805,13 +1831,21 @@ class Organizador:
         )
         barraProgreso.pack(fill = "x")
 
+        def actualizarEstado(mensaje, color = None):
+            etiquetaEstado.config(state = "normal")
+            if color: etiquetaEstado.config(fg = color)
+            etiquetaEstado.delete("1.0", "end")
+            etiquetaEstado.insert("1.0", mensaje)
+            etiquetaEstado.see("1.0")
+            etiquetaEstado.config(state = "disabled")
+
         def actualizarInterfaz(actual, total, mensaje):
             if not ventanaHerramientas.winfo_exists():
                 return
             barraProgreso["maximum"] = total if total > 0 else 100
             barraProgreso["value"] = actual
             textoEstado = f"{mensaje} ({int(actual / total * 100)}%)" if total > 0 else mensaje
-            etiquetaEstado.config(text = textoEstado)
+            actualizarEstado(textoEstado)
 
         self.renombrar.progresoLlamada = lambda c, t, m = "": ventanaHerramientas.after(0, actualizarInterfaz, c, t, m)
 
@@ -1824,7 +1858,7 @@ class Organizador:
 
             if messagebox.askyesno("Confirmar", "El proceso iniciará ahora. ¿Deseas continuar?", parent = ventanaHerramientas):
                 barraProgreso["value"] = 0
-                etiquetaEstado.config(text = "Iniciando proceso...", fg = COLOR_TEXT_LIGHT)
+                actualizarEstado("Iniciando proceso...", COLOR_TEXT_LIGHT)
 
                 def trabajador():
                     for ruta in rutas:
@@ -1833,7 +1867,6 @@ class Organizador:
                     def alFinalizar():
                         if ventanaHerramientas.winfo_exists():
                             messagebox.showinfo("Listo", "Proceso Finalizado Correctamente.", parent = ventanaHerramientas)
-                            ventanaHerramientas.destroy()
                         self.cargarElementos()
                         self.cargarCarpetasDestino()
 

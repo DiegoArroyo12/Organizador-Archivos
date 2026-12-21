@@ -1,7 +1,7 @@
 import os
 import hashlib
 import stat
-from Helpers import log
+from Helpers import log, limpiarBasuraSistema
 
 archivoFuente = "LogicaRenombramiento"
 
@@ -32,6 +32,9 @@ class Renombramiento:
         if not os.path.exists(rutaCarpeta):
             log(archivoFuente, f"Error: Carpeta no existe {rutaCarpeta}")
             return
+
+        # Limpiar carpeta de temporales y archivos basura
+        eliminadosBasura = limpiarBasuraSistema(rutaCarpeta, recursivo = True)
 
         # Obtener lista total de archivos para la barra
         archivos = [
@@ -111,7 +114,7 @@ class Renombramiento:
                 log(archivoFuente, f"Error renombrando: {error}")
                 pass
 
-        mensajeFinal = f"Proceso Completado. Duplicados: {eliminados}, Renombrados: {renombrados}"
+        mensajeFinal = f"Proceso Completado. Duplicados: {eliminados}, Renombrados: {renombrados}, Archivos Basura: {eliminadosBasura}"
             
         log(archivoFuente, mensajeFinal)
         

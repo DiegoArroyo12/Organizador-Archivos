@@ -1,3 +1,4 @@
+import inspect
 import os
 import shutil
 import threading
@@ -41,6 +42,7 @@ FONT_TITLE = ("Segoe UI", 20, "bold")
 
 EXTENSIONES_IMAGEN = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.heic', '.heif', '.webp')
 EXTENSIONES_VIDEO = ('.mp4', '.avi', '.mov', '.mkv')
+ARCHIVOS_BASURA = {".ds_store", "thumbs.db"}
 
 MESES = {
     1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril",
@@ -68,6 +70,38 @@ def silenciarSalidaC():
             os.dup2(stderrOriginal, 2)
             os.close(stderrOriginal)
 
+def limpiarBasuraSistema(rutaCarpeta: str, recursivo: bool = True) -> int:
+    eliminados = 0
+
+    def esBasura(nombreArchivo: str) -> bool:
+        nombreLower = nombreArchivo.lower()
+        return nombreArchivo.startswith("._") or nombreLower in ARCHIVOS_BASURA
+
+    if recursivo:
+        for raiz, _, archivos in os.walk(rutaCarpeta):
+            for nombre in archivos:
+                if esBasura(nombre):
+                    rutaCompleta = os.path.join(raiz, nombre)
+                    try:
+                        os.remove(rutaCompleta)
+                        eliminados += 1
+                    except Exception as error:
+                        log("Helpers", f"No se pudo eliminar {rutaCompleta}: {error}")
+    else:
+        for nombre in os.listdir(rutaCarpeta):
+            rutaCompleta = os.path.join(rutaCarpeta, nombre)
+            if os.path.isfile(rutaCompleta) and esBasura(nombre):
+                try:
+                    os.remove(rutaCompleta)
+                    eliminados += 1
+                except Exception as error:
+                    log("Helpers", f"No se pudo eliminar {rutaCompleta}: {error}")
+
+    if eliminados > 0:
+        log("Helpers", f"Archivos temporales de sistema eliminados: {eliminados}")
+
+    return eliminados
+
 def moverArchivoSeguro(origen: str, destino: str, reintentos: int = 8, espera: float = 0.35):
     ultimoError = None
     for _ in range(reintentos):
@@ -94,28 +128,35 @@ def normalizarTexto(texto):
 
 def registrarAtajo(contenedor, teclas, accion):
     def manejador(evento = None):
+        parametros = inspect.signature(accion).parameters
         if evento and evento.widget.winfo_class() in ('Entry', 'TEntry', 'Text'):
             return
-        accion()
+        if parametros: accion(evento)
+        else: accion()
 
     listaTeclas = (teclas,) if isinstance(teclas, str) else teclas
     for tecla in listaTeclas:
         contenedor.bind(tecla, manejador)
 
 class ScrollAuto(ttk.Scrollbar):
-    def __init__(self, master = None, widgetHermano = None, **kwargs):
-        super().__init__(master, **kwargs)
+    def __init__(self, contenedor = None, orient = "vertical", widgetHermano = None, **kwargs):
+        super().__init__(contenedor, orient = orient, **kwargs)
+        self.orientacion = orient
         self.widgetHermano = widgetHermano
 
     def set(self, first, last):
         if float(first) <= 0.0 and float(last) >= 1.0:
             self.pack_forget()
         elif not self.winfo_ismapped():
-            if self.widgetHermano:
-                self.pack(side = "right", fill = "y", before = self.widgetHermano)
+            if self.orientacion == "horizontal":
+                self.pack(side = "bottom", fill = "x", pady = (2, 0))
             else:
-                self.pack(side = "right", fill = "y")
+                if self.widgetHermano:
+                    self.pack(side = "right", fill = "y", before = self.widgetHermano)
+                else:
+                    self.pack(side = "right", fill = "y")
         super().set(first, last)
+
 
 class BotonModerno(Button):
     def __init__(self, master = None, colorBase = COLOR_BTN_INACTIVE, **kwargs):
