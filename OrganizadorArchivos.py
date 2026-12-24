@@ -25,16 +25,16 @@ os.environ['OPENCV_LOG_LEVEL'] = 'OFF'
 os.environ["OPENCV_LOG_LEVEL"] = "SILENT"
 os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"  # -8 equivale a AV_LOG_QUIET en FFmpeg
 
-import platform
 import uuid
 import tempfile
 import traceback
 import cv2
 import pygame
+import webbrowser
 from typing import Any
 from PIL import ImageSequence
 from moviepy import VideoFileClip, vfx
-from tkinter import Tk, Label, filedialog, messagebox, Canvas, Toplevel, LEFT, RIGHT, Scale, Text
+from tkinter import Tk, filedialog, Canvas, LEFT, RIGHT, Scale, Text
 from pillow_heif import register_heif_opener
 
 from Helpers import *
@@ -48,6 +48,7 @@ register_heif_opener()
 
 sistema = platform.system()
 archivoFuente = "OrganizadorArchivos"
+urlSitioWeb = "https://diegoarroyo.netlify.app/index.html"
 
 def archivoiCloudDescargando(ruta):
     if not os.path.exists(ruta): return False
@@ -83,6 +84,8 @@ def limpiarArchivosTempAntiguos():
 class Organizador:
     def __init__(self):
         self.ventana = Tk()
+        self.iconoApp = configurarIconoGlobal(self.ventana, "iconos/app.jpeg")
+        self.crearBarraMenu()
         self.ventana.update_idletasks()
 
         # Inicialización de Audio
@@ -123,6 +126,7 @@ class Organizador:
         self.historialMovimientos = []
         self.MAX_HISTORIAL = 50
         self.carpetaSugeridaActual = None
+        self.menuActivo = None
 
         # Variables Editables
         self.btnModoRostros = None
@@ -134,6 +138,8 @@ class Organizador:
         self.lblTituloMotor = None
         self.barraCarga = None
         self.entradaFiltro = None
+        self.ventanaHerramientas = None
+        self.entradaBusquedaHerramientas = None
         self.frameImagen = None
         self.lblContador = None
         self.scrollFrame = None
@@ -234,8 +240,230 @@ class Organizador:
         )
         estilo.map("Lista.Treeview", background = [("selected", COLOR_ACCENT)], foreground = [("selected", COLOR_TEXT)])
 
+        estilizarVentana(self.ventana, COLOR_BG, COLOR_BORDER)
         self.setup_ui()
         self.ventana.mainloop()
+
+    def crearBarraMenu(self):
+        barraMenu = Frame(
+            self.ventana,
+            bg = COLOR_SIDEBAR,
+            height = 30,
+            highlightbackground = COLOR_BORDER,
+            highlightthickness = 3
+        )
+        barraMenu.pack(side = "top", fill = "x")
+
+        def agregarBotonMenu(titulo, opciones):
+            menu = MenuDesplegable(self.ventana, opciones, fuente = FONT_MAIN)
+            boton = Label(
+                barraMenu,
+                text = titulo,
+                bg = COLOR_SIDEBAR,
+                fg = COLOR_TEXT,
+                font = FONT_MAIN,
+                padx = 12,
+                pady = 5,
+                cursor = "hand2"
+            )
+            boton.pack(side = "left")
+
+            def alClick(_evento):
+                if self.menuActivo and self.menuActivo is not menu:
+                    self.menuActivo.cerrar()
+                self.menuActivo = menu
+                menu.mostrar(boton)
+                return "break"
+
+            boton.bind("<Enter>", lambda _e: boton.config(bg = COLOR_ACCENT))
+            boton.bind("<Leave>", lambda _e: boton.config(bg = COLOR_SIDEBAR))
+            boton.bind("<Button-1>", alClick)
+
+        agregarBotonMenu("Archivo", [
+            ("Seleccionar Carpeta Origen (Ctrl + O)", self.seleccionarCarpeta),
+            ("Seleccionar Carpeta Destino (Ctrl + D)", self.carpetaPrincipalDestino),
+            None,
+            ("Salir", self.ventana.quit)
+        ])
+
+        agregarBotonMenu("Ayuda", [
+            ("Atajos de Teclado", self.mostrarAyuda)
+        ])
+
+        agregarBotonMenu("Créditos", [
+            ("Acerca de...", self.mostrarCreditos)
+        ])
+
+    def mostrarAyuda(self):
+        ventanaAyuda = Toplevel(self.ventana)
+        ventanaAyuda.title("Atajos y Ayuda")
+        ventanaAyuda.configure(bg = COLOR_BG)
+        ventanaAyuda.resizable(False, False)
+        ventanaAyuda.transient(self.ventana)
+        ventanaAyuda.grab_set()
+        ventanaAyuda.focus_force()
+        centrarVentana(ventanaAyuda, 580, 390)
+        estilizarVentana(ventanaAyuda, COLOR_BG, COLOR_BORDER)
+
+        contenedor = Frame(ventanaAyuda, bg = COLOR_BG, padx = 24, pady = 20)
+        contenedor.pack(fill = "both", expand = True)
+
+        Label(
+            contenedor,
+            text = "Atajos de Teclado y Controles",
+            bg = COLOR_BG,
+            fg = COLOR_TEXT,
+            font = FONT_TITLE,
+            anchor = "w"
+        ).pack(fill = "x")
+
+        Label(
+            contenedor,
+            text = "Navega y edita tus archivos de forma rápida.",
+            bg = COLOR_BG,
+            fg = COLOR_TEXT_MUTED,
+            font = FONT_MAIN,
+            anchor = "w"
+        ).pack(fill = "x", pady = (2, 14))
+
+        tarjetaAtajos = Frame(
+            contenedor,
+            bg = COLOR_CARD,
+            highlightbackground = COLOR_BORDER,
+            highlightthickness = 1,
+            padx = 12,
+            pady = 10
+        )
+        tarjetaAtajos.pack(fill = "both", expand = True)
+
+        canvasAtajos = Canvas(tarjetaAtajos, bg = COLOR_CARD, highlightthickness = 0)
+        scrollAtajos = ScrollAuto(
+            tarjetaAtajos,
+            orient = "vertical",
+            command = canvasAtajos.yview,
+            style = "Vertical.TScrollbar",
+            widgetHermano = canvasAtajos
+        )
+        canvasAtajos.configure(yscrollcommand = scrollAtajos.set)
+        canvasAtajos.pack(side = "left", fill = "both", expand = True)
+
+        marcoListaAtajos = Frame(canvasAtajos, bg = COLOR_CARD, padx = 4)
+        ventanaListaId = canvasAtajos.create_window((0, 0), window = marcoListaAtajos, anchor = "nw")
+
+        def actualizarScrollAtajos(_evento = None):
+            canvasAtajos.itemconfig(ventanaListaId, width = canvasAtajos.winfo_width())
+            canvasAtajos.configure(scrollregion = canvasAtajos.bbox("all"))
+
+        marcoListaAtajos.bind("<Configure>", actualizarScrollAtajos)
+        canvasAtajos.bind("<Configure>", actualizarScrollAtajos)
+
+        atajos = [
+            ("Escape", "Cancelar Edición o Cerrar Ventana"),
+            ("Enter", "Aplicar Cambios"),
+            ("Espacio", "Reproducir o Pausar Video"),
+            ("Suprimir", "Eliminar Archivo Actual"),
+            ("Izq / Der", "Cambiar Entre Archivos"),
+            ("I", "Aceptar Sugerencia de IA"),
+            ("R", "Abrir Editor de Imagen o Video"),
+            ("M", "Activar o Desactivar Audio"),
+            ("Ctrl + O", "Seleccionar Carpeta de Origen"),
+            ("Ctrl + D", "Seleccionar Carpeta de Destino"),
+            ("Ctrl + M", "Alternar Modo de Configuración"),
+            ("Ctrl + N", "Crear Nueva Carpeta"),
+            ("Ctrl + H", "Abrir Menú de Herramientas"),
+            ("Ctrl + Z", "Deshacer Último Movimiento"),
+            ("Ctrl + B", "Barra de Búsqueda"),
+            ("Clic Der. en IA o Carpeta", "Vista Previa de la Carpeta"),
+        ]
+
+        for indice, (tecla, descripcion) in enumerate(atajos):
+            fila = Frame(marcoListaAtajos, bg = COLOR_CARD)
+            fila.pack(fill = "x", pady = 5)
+
+            Label(
+                fila,
+                text = tecla,
+                bg = COLOR_SIDEBAR,
+                fg = COLOR_TEXT,
+                font = FONT_BOLD,
+                width = 20,
+                pady = 4,
+                highlightbackground = COLOR_BORDER,
+                highlightthickness = 1
+            ).pack(side = "left", padx = (0, 14))
+
+            Label(
+                fila,
+                text = descripcion,
+                bg = COLOR_CARD,
+                fg = COLOR_TEXT,
+                font = FONT_MAIN,
+                anchor = "w"
+            ).pack(side = "left", fill = "x", expand = True)
+
+            if indice < len(atajos) - 1:
+                Frame(marcoListaAtajos, bg = COLOR_BORDER, height = 1).pack(fill = "x", pady = 2)
+
+        def scrollRuedaAyuda(evento):
+            if canvasAtajos.yview() == (0.0, 1.0):
+                return
+            if evento.num == 4 or evento.delta > 0:
+                canvasAtajos.yview_scroll(-1, "units")
+            elif evento.num == 5 or evento.delta < 0:
+                canvasAtajos.yview_scroll(1, "units")
+
+        ventanaAyuda.bind("<MouseWheel>", scrollRuedaAyuda)
+        ventanaAyuda.bind("<Button-4>", scrollRuedaAyuda)
+        ventanaAyuda.bind("<Button-5>", scrollRuedaAyuda)
+        ventanaAyuda.bind("<Escape>", lambda _e: ventanaAyuda.destroy())
+
+    def mostrarCreditos(self):
+        ventanaCreditos = Toplevel(self.ventana)
+        ventanaCreditos.title("Créditos")
+        ventanaCreditos.configure(bg = COLOR_BG)
+        ventanaCreditos.resizable(False, False)
+        ventanaCreditos.transient(self.ventana)
+        ventanaCreditos.grab_set()
+        ventanaCreditos.focus_force()
+
+        centrarVentana(ventanaCreditos, 420, 220)
+        estilizarVentana(ventanaCreditos, COLOR_BG, COLOR_BORDER)
+
+        contenedor = Frame(ventanaCreditos, bg = COLOR_BG, padx = 24, pady = 22)
+        contenedor.pack(fill = "both", expand = True)
+
+        Label(
+            contenedor,
+            text = "Organizador de Archivos",
+            bg = COLOR_BG,
+            fg = COLOR_TEXT,
+            font = FONT_TITLE,
+            anchor = "center",
+            justify = "center"
+        ).pack(fill = "x", pady = (0, 10))
+
+        Label(
+            contenedor,
+            text = "Desarrollado por Diego Arroyo Palacios con:\nPython, Tkinter, OpenCV, MoviePy y TensorFlow.",
+            bg = COLOR_BG,
+            fg = COLOR_TEXT_MUTED,
+            font = FONT_MAIN,
+            anchor = "center",
+            justify = "center"
+        ).pack(fill = "x", pady = (0, 22))
+
+        crearBoton(
+            contenedorPadre = contenedor,
+            texto = "Visitar mi sitio web",
+            comando = lambda: webbrowser.open(urlSitioWeb),
+            colorFondo = COLOR_ACCENT,
+            colorTexto = COLOR_TEXT,
+            fuente = FONT_BOLD,
+            relleno = (16, 10),
+            empaquetar = False
+        ).pack(fill = "x", side = "bottom")
+
+        ventanaCreditos.bind("<Escape>", lambda _e: ventanaCreditos.destroy())
 
     def setup_ui(self):
         # PANEL IZQUIERDO
@@ -524,17 +752,33 @@ class Organizador:
 
         registrarAtajo(self.ventana, '<Right>', atajoSiguiente)
 
+        registrarAtajo(self.ventana, ("<Control-m>", "<Control-M>"), self.alternarModoClasificacion)
+        registrarAtajo(self.ventana, ("<Control-b>", "<Control-B>"), self.enfocarBarraBusqueda, ignorarInputs = False)
+        registrarAtajo(self.entradaFiltro, "<Escape>", quitarFocoBusqueda, ignorarInputs = False)
+
+        def atajoCarpetaOrigen(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            self.seleccionarCarpeta()
+
+        registrarAtajo(self.ventana, ('<Control-o>', '<Control-O>'), atajoCarpetaOrigen)
+
+        def atajoCarpetaDestino(event = None):
+            if event and event.widget.winfo_class() in ('Entry', 'Text'): return
+            self.carpetaPrincipalDestino()
+
+        registrarAtajo(self.ventana, ('<Control-d>', '<Control-D>'), atajoCarpetaDestino)
+
         def atajoNuevaCarpeta(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             self.nuevaCarpetaPopup()
 
-        registrarAtajo(self.ventana, ('<n>', '<N>'), atajoNuevaCarpeta)
+        registrarAtajo(self.ventana, ('<Control-n>', '<Control-N>'), atajoNuevaCarpeta)
 
         def atajoHerramientas(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             self.menuHerramientas()
 
-        registrarAtajo(self.ventana, ('<h>', '<H>'), atajoHerramientas)
+        registrarAtajo(self.ventana, ('<Control-h>', '<Control-H>'), atajoHerramientas)
 
         def atajoEliminar(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
@@ -543,6 +787,29 @@ class Organizador:
         registrarAtajo(self.ventana, ('<Delete>', '<BackSpace>'), atajoEliminar)
 
         self.ventana.bind_all("<Button-1>", quitarFoco)
+
+    def alternarModoClasificacion(self):
+        nuevoModo = "fechas" if self.modoClasificacion == "rostros" else "rostros"
+        self.cambiarModo(nuevoModo)
+
+    def enfocarBarraBusqueda(self, entradaObjetivo = None):
+        barra = entradaObjetivo if hasattr(entradaObjetivo, "winfo_exists") else None
+
+        if barra is None:
+            if (
+                getattr(self, "ventanaHerramientas", None)
+                and self.ventanaHerramientas.winfo_exists()
+                and getattr(self, "entradaBusquedaHerramientas", None)
+                and self.entradaBusquedaHerramientas.winfo_exists()
+            ):
+                barra = self.entradaBusquedaHerramientas
+            else:
+                barra = getattr(self, "entradaFiltro", None)
+
+        if barra and barra.winfo_exists():
+            barra.focus_set()
+            barra.select_range(0, "end")
+            barra.icursor("end")
 
     def actualizarRegionScroll(self, _evento = None):
         anchoCanvas = self.canvas.winfo_width()
@@ -724,7 +991,7 @@ class Organizador:
         ]
 
         if not archivosImagen:
-            messagebox.showinfo("Vista Previa", f"La carpeta '{nombreCarpeta}' no tiene imágenes aún.")
+            mostrarDialogo(self.ventana, "Vista Previa", f"La carpeta '{nombreCarpeta}' no tiene imágenes aún.", "info")
             return
 
         rutasActuales = []
@@ -781,7 +1048,7 @@ class Organizador:
                 btnGuardar.config(state = "active", bg = COLOR_SUCCESS, text = "Guardar Cambios y Reentrenar IA")
             except Exception as e:
                 log(archivoFuente, f"No se pudo cargar la nueva imagen de referencia: {e}")
-                messagebox.showerror("Error", "No se pudo cargar la imagen", parent = vistaPrevia)
+                mostrarDialogo(vistaPrevia,"Error", "No se pudo cargar la imagen", "error")
 
         for i, imgPath in enumerate(rutasActuales):
             tarjeta = Frame(galeriaFrame, bg = COLOR_SIDEBAR, padx = 6, pady = 6)
@@ -809,7 +1076,7 @@ class Organizador:
 
         def guardarYReentrenar():
             if not self.ia:
-                messagebox.showwarning("Atención", "El motor de IA no está activo.", parent = vistaPrevia)
+                mostrarDialogo(vistaPrevia, "Atención", "El motor de IA no está activo.", "advertencia")
                 return
 
             btnGuardar.config(text = "Reentrenando...", state = "disabled", bg = COLOR_WARNING)
@@ -817,10 +1084,12 @@ class Organizador:
 
             def hiloTrabajo():
                 totalCargadas = self.ia.reentrenarCarpeta(nombreCarpeta, rutasActuales)
-                self.ventana.after(0, lambda: [
-                    messagebox.showinfo(
-                        "Éxito",
-                        f"Memoria de {nombreCarpeta} actualizada con {totalCargadas} rostro(s) válido(s)."
+                self.ventana.after(0,
+                lambda: [mostrarDialogo(
+                    vistaPrevia,
+                    "Éxito",
+                    f"Memoria de {nombreCarpeta} actualizada con {totalCargadas} rostro(s) válido(s).",
+                    "info"
                     ),
                     vistaPrevia.destroy()
                 ])
@@ -845,21 +1114,13 @@ class Organizador:
         btnGuardar.pack(anchor = "center", pady = 5)
 
         vistaPrevia.update_idletasks()
-        anchoPop = vistaPrevia.winfo_width()
-        altoPop = vistaPrevia.winfo_height()
-        posicionX = self.ventana.winfo_screenwidth() // 2 - anchoPop // 2
-        posicionY = self.ventana.winfo_screenheight() // 2 - altoPop // 2
-        vistaPrevia.geometry(f"+{posicionX}+{posicionY}")
+        estilizarVentana(vistaPrevia, COLOR_BG, COLOR_BORDER)
+        centrarVentana(vistaPrevia)
 
     def recalcularMemoriaIA(self):
         if not self.ia: return
 
-        confirmacion = messagebox.askyesno(
-            "Recalcular Memoria",
-            "¿Deseas borrar la memoria actual y recalcular todas las referencias desde cero?"
-        )
-
-        if confirmacion:
+        if mostrarDialogo(self.ventana, "Recalcular Memoria", "¿Deseas borrar la memoria actual y recalcular todas las referencias desde cero?", "pregunta"):
             if os.path.exists(self.ia.archivoCache):
                 try: os.remove(self.ia.archivoCache)
                 except Exception as error:
@@ -958,10 +1219,10 @@ class Organizador:
             ]
         except Exception as e:
             log(archivoFuente, f"No se pudo leer la carpeta: {e}")
-            messagebox.showerror("Error", f"No se pudo leer la Carpeta de Origen")
+            mostrarDialogo(self.ventana, "Error", f"No se pudo leer la Carpeta de Origen", "error")
             return
 
-        if not self.lista: messagebox.showerror('Info', 'Carpeta vacía de multimedia.')
+        if not self.lista: mostrarDialogo(self.ventana, 'Carpeta Vacía', 'Carpeta sin contenido multimedia.', "info")
         else:
             self.indiceActual = 0
             self.mostrarContenido()
@@ -1262,18 +1523,20 @@ class Organizador:
 
     def abrirEditor(self, rutaImagen):
         if not os.path.exists(rutaImagen):
-            messagebox.showerror("Error", f"El archivo no existe:\n{rutaImagen}")
+            mostrarDialogo(self.ventana, "Error", f"El archivo no existe:\n{rutaImagen}", "error")
             return
 
         ext = os.path.splitext(rutaImagen)[1].lower()
         if ext in self.videoValido:
-            messagebox.showerror("Error", "Este es un archivo de video, no una imagen.")
+            mostrarDialogo(self.ventana, "Error", "Este es un archivo de video, no una imagen.", "error")
             return
 
         if not archivoiCloudDescargando(rutaImagen):
-            messagebox.showwarning(
+            mostrarDialogo(
+                self.ventana,
                 "Descargando",
-                "El archivo aún se está descargando desde iCloud.\nEspera a que termine la descarga e intenta de nuevo."
+                "El archivo aún se está descargando desde iCloud.\nEspera a que termine la descarga e intenta de nuevo.",
+                "advertencia"
             )
             return
 
@@ -1284,7 +1547,7 @@ class Organizador:
                 raise ValueError("La imagen no tiene dimensiones válidas")
         except Exception as e:
             log(archivoFuente, f"No se puede abrir la imagen: {e}")
-            messagebox.showerror("Error", f"No se puede abrir la imagen")
+            mostrarDialogo(self.ventana, "Error", f"No se puede abrir la imagen", "error")
             return
 
         self.currentJobID += 1
@@ -1315,13 +1578,13 @@ class Organizador:
         except Exception as e:
             traceback.print_exc()
             log(archivoFuente, f"No se puede abrir la imagen: {e}")
-            messagebox.showerror("Error", f"No se pudo abrir el editor")
+            mostrarDialogo(self.ventana, "Error", f"No se pudo abrir el editor", "error")
 
     def abrirEditorVideo(self, rutaVideo):
         self.detenerReproduccionInline()
 
         if not os.path.exists(rutaVideo):
-            messagebox.showerror("Error", f"El archivo no existe:\n{rutaVideo}")
+            mostrarDialogo(self.ventana, "Error", f"El archivo no existe:\n{rutaVideo}", "error")
             return
 
         def alRecibirEdicion(datos):
@@ -1344,6 +1607,7 @@ class Organizador:
                     popup.title("Procesando Video...")
                     popup.geometry("350x120")
                     popup.configure(bg = COLOR_BG)
+                    estilizarVentana(popup, COLOR_BG, COLOR_BORDER)
 
                     Label(
                         popup,
@@ -1386,12 +1650,12 @@ class Organizador:
 
                     moverArchivoSeguro(rutaSalidaTemp, rutaVideo)
 
-                    self.ventana.after(0, lambda: messagebox.showinfo("Éxito", "Video Editado Correctamente."))
+                    self.ventana.after(0, lambda: mostrarDialogo(self.ventana, "Éxito", "Video Editado Correctamente.", "info"))
                     self.ventana.after(0, self.mostrarContenido)
 
                 except Exception as errorProceso:
                     log(archivoFuente, f"Error al abrir editor de video: {errorProceso}")
-                    self.ventana.after(0, lambda msg = "Error en editor de video": messagebox.showerror("Error", msg))
+                    self.ventana.after(0, lambda msg = "Error en editor de video": mostrarDialogo(self.ventana, "Error", msg, "error"))
                 finally:
                     for recurso in (clipEditado, clip):
                         if recurso:
@@ -1591,12 +1855,7 @@ class Organizador:
         archivoActual = self.lista[self.indiceActual]
         nombreArchivo = os.path.basename(archivoActual)
 
-        confirmacion = messagebox.askyesno(
-            "Confirmar Eliminación",
-            f"¿Estás seguro de que deseas eliminar permanentemente este archivo del disco?\n\n{nombreArchivo}"
-        )
-
-        if confirmacion:
+        if mostrarDialogo(self.ventana, "Confirmar Eliminación", f"¿Estás seguro de que deseas eliminar permanentemente este archivo del disco?\n\n{nombreArchivo}", "pregunta"):
             try:
                 self.detenerReproduccionInline()
                 os.remove(archivoActual)
@@ -1615,9 +1874,11 @@ class Organizador:
                     self.sugerenciaIA.set("-")
             except Exception as errorEliminacion:
                 log(archivoFuente, f"Error - No se pudo eliminar el archivo: {errorEliminacion}")
-                messagebox.showerror(
+                mostrarDialogo(
+                    self.ventana,
                     "Error de Sistema",
                     "No se pudo eliminar el archivo. Puede que esté abierto en otro programa"
+                    "error"
                 )
 
     def clasificar(self, carpeta):
@@ -1634,7 +1895,7 @@ class Organizador:
 
         try:
             if not os.path.exists(contenido):
-                messagebox.showerror("Error", f"El archivo ya no existe:\n{nombreArchivo}")
+                mostrarDialogo(self.ventana, "Error", f"El archivo ya no existe:\n{nombreArchivo}", "error")
                 return
 
             intentos = 0
@@ -1651,14 +1912,9 @@ class Organizador:
                     if intentos < maxIntentos:
                         time.sleep(delay_base * (1 + intentos * 0.1))
                     else:
-                        respuesta = messagebox.askyesnocancel(
-                            "Archivo bloqueado",
-                            f"El archivo '{nombreArchivo}' sigue en uso por el sistema.\n\n"
-                            "• SÍ: Esperar 3 segundos y reintentar\n"
-                            "• NO / CANCELAR: Cancelar el movimiento",
-                            icon = 'warning'
-                        )
-                        if respuesta:
+                        if mostrarDialogo(self.ventana, f"El archivo '{nombreArchivo}' sigue en uso por el sistema.\n\n"
+                            "Estoy de acuerdo: Esperar 3 segundos y reintentar\n"
+                            "Cancelar: Cancela el movimiento", "pregunta"):
                             time.sleep(3)
                             intentos = 0
                         else:
@@ -1706,11 +1962,11 @@ class Organizador:
                 self.historialMovimientos.pop()
             traceback.print_exc()
             log(archivoFuente, f"Error al mover archivo: {e}")
-            messagebox.showerror('Error', f'Error al mover')
+            mostrarDialogo(self.ventana, 'Error', f'Error al mover', "error")
 
     def nuevaCarpetaPopup(self):
         if not self.carpetaDestino:
-            messagebox.showwarning("Atención", "Selecciona primero la carpeta de destino.")
+            mostrarDialogo(self.ventana, "Atención", "Selecciona primero la carpeta de destino.", "advertencia")
             return
 
         nuevaCarpeta = Toplevel(self.ventana)
@@ -1719,12 +1975,9 @@ class Organizador:
         nuevaCarpeta.grab_set()  # Bloquea la interacción con la ventana padre
         nuevaCarpeta.focus_force()  # Fuerza el foco del teclado a la ventana
         nuevaCarpeta.bind('<Escape>', lambda e: nuevaCarpeta.destroy())
-        anchoPop, altoPop = 650, 100
-        x = self.ventana.winfo_screenwidth() // 2 - anchoPop // 2
-        y = self.ventana.winfo_screenheight() // 2 - altoPop // 2
-        nuevaCarpeta.geometry(f"{anchoPop}x{altoPop}+{x}+{y}")
-        nuevaCarpeta.minsize(anchoPop, altoPop)
+        centrarVentana(nuevaCarpeta, 650, 100, True)
         nuevaCarpeta.configure(bg = COLOR_BG)
+        estilizarVentana(nuevaCarpeta, COLOR_BG, COLOR_BORDER)
 
         contenedorPrincipal = Frame(nuevaCarpeta, bg = COLOR_BG)
         contenedorPrincipal.pack(fill = "x", expand = True, padx = 15)
@@ -1747,7 +2000,7 @@ class Organizador:
                     nuevaCarpeta.destroy()
                 except Exception as e:
                     log(archivoFuente, f"Error en Nueva Carpeta: {e}")
-                    messagebox.showerror("Error", "Ocurrió un error al crear la nueva carpeta")
+                    mostrarDialogo(self.ventana, "Error", "Ocurrió un error al crear la nueva carpeta", "error")
 
         nuevaCarpeta.bind('<Return>', confirmar)
         btnCrear = crearBoton(
@@ -1762,22 +2015,20 @@ class Organizador:
         btnCrear.pack(side = "right")
 
     def menuHerramientas(self):
-        ventanaHerramientas = Toplevel(self.ventana)
-        ventanaHerramientas.title("Herramientas Avanzadas")
-        ventanaHerramientas.transient(self.ventana)
-        ventanaHerramientas.grab_set()
-        ventanaHerramientas.focus_force()
-        ventanaHerramientas.configure(bg = COLOR_BG)
-        ventanaHerramientas.resizable(False, False)
-        ventanaHerramientas.bind('<Escape>', lambda _e: ventanaHerramientas.destroy())
+        self.ventanaHerramientas = Toplevel(self.ventana)
+        self.ventanaHerramientas.title("Herramientas Avanzadas")
+        self.ventanaHerramientas.transient(self.ventana)
+        self.ventanaHerramientas.grab_set()
+        self.ventanaHerramientas.focus_force()
+        self.ventanaHerramientas.configure(bg = COLOR_BG)
+        self.ventanaHerramientas.resizable(False, False)
+        self.ventanaHerramientas.bind('<Escape>', lambda _e: self.ventanaHerramientas.destroy())
 
-        anchoPop, altoPop = 500, 700
-        posX = self.ventana.winfo_screenwidth() // 2 - anchoPop // 2
-        posY = self.ventana.winfo_screenheight() // 2 - altoPop // 2
-        ventanaHerramientas.geometry(f"{anchoPop}x{altoPop}+{posX}+{posY}")
+        centrarVentana(self.ventanaHerramientas, 500, 700)
+        estilizarVentana(self.ventanaHerramientas, COLOR_BG, COLOR_BORDER)
 
         # Encabezado
-        marcoHeader = Frame(ventanaHerramientas, bg = COLOR_BG)
+        marcoHeader = Frame(self.ventanaHerramientas, bg = COLOR_BG)
         marcoHeader.pack(fill = "x", padx = 20, pady = (18, 10))
 
         Label(
@@ -1797,7 +2048,7 @@ class Organizador:
         ).pack(anchor = "w", pady = (2, 0))
 
         # Barra de estado y progreso en la parte inferior
-        marcoProgreso = Frame(ventanaHerramientas, bg = COLOR_CARD, padx = 15, pady = 12)
+        marcoProgreso = Frame(self.ventanaHerramientas, bg = COLOR_CARD, padx = 15, pady = 12)
         marcoProgreso.pack(side = "bottom", fill = "x", padx = 20, pady = (10, 18))
 
         marcoEstado = Frame(marcoProgreso, bg = COLOR_CARD)
@@ -1840,23 +2091,23 @@ class Organizador:
             etiquetaEstado.config(state = "disabled")
 
         def actualizarInterfaz(actual, total, mensaje):
-            if not ventanaHerramientas.winfo_exists():
+            if not self.ventanaHerramientas.winfo_exists():
                 return
             barraProgreso["maximum"] = total if total > 0 else 100
             barraProgreso["value"] = actual
             textoEstado = f"{mensaje} ({int(actual / total * 100)}%)" if total > 0 else mensaje
             actualizarEstado(textoEstado)
 
-        self.renombrar.progresoLlamada = lambda c, t, m = "": ventanaHerramientas.after(0, actualizarInterfaz, c, t, m)
+        self.renombrar.progresoLlamada = lambda c, t, m = "": self.ventanaHerramientas.after(0, actualizarInterfaz, c, t, m)
 
         def correrProceso(rutas):
             if not isinstance(rutas, list):
                 rutas = [rutas]
             if not rutas:
-                messagebox.showwarning("Atención", "No hay carpetas disponibles para procesar.", parent = ventanaHerramientas)
+                mostrarDialogo(self.ventanaHerramientas, "Atención", "No hay carpetas disponibles para procesar.", "advertencia")
                 return
 
-            if messagebox.askyesno("Confirmar", "El proceso iniciará ahora. ¿Deseas continuar?", parent = ventanaHerramientas):
+            if mostrarDialogo(self.ventanaHerramientas, "Confirmar", "El proceso iniciará ahora. ¿Deseas continuar?", "pregunta"):
                 barraProgreso["value"] = 0
                 actualizarEstado("Iniciando proceso...", COLOR_TEXT_LIGHT)
 
@@ -1865,18 +2116,18 @@ class Organizador:
                         self.renombrar.procesarCarpeta(ruta)
 
                     def alFinalizar():
-                        if ventanaHerramientas.winfo_exists():
-                            messagebox.showinfo("Listo", "Proceso Finalizado Correctamente.", parent = ventanaHerramientas)
+                        if self.ventanaHerramientas.winfo_exists():
+                            mostrarDialogo(self.ventanaHerramientas, "Listo", "Proceso Finalizado Correctamente.", "info")
                         self.cargarElementos()
                         self.cargarCarpetasDestino()
 
-                    ventanaHerramientas.after(0, alFinalizar)
+                    self.ventanaHerramientas.after(0, alFinalizar)
 
                 threading.Thread(target = trabajador, daemon = True).start()
 
         # Mensaje si no hay carpetas cargadas
         if not self.carpetaOrigen and not self.carpetaDestino:
-            marcoVacio = Frame(ventanaHerramientas, bg = COLOR_CARD, padx = 20, pady = 30)
+            marcoVacio = Frame(self.ventanaHerramientas, bg = COLOR_CARD, padx = 20, pady = 30)
             marcoVacio.pack(fill = "both", expand = True, padx = 20, pady = 10)
             Label(
                 marcoVacio,
@@ -1889,7 +2140,7 @@ class Organizador:
             return
 
         # Tarjeta de acciones rápidas
-        marcoAcciones = Frame(ventanaHerramientas, bg = COLOR_CARD, padx = 12, pady = 12)
+        marcoAcciones = Frame(self.ventanaHerramientas, bg = COLOR_CARD, padx = 12, pady = 12)
         marcoAcciones.pack(fill = "x", padx = 20, pady = (0, 12))
 
         Label(
@@ -1922,7 +2173,7 @@ class Organizador:
             btnTodas.pack(fill = "x", padx = 4, pady = 3)
 
             # Tarjeta de seleccion específica
-            marcoSeleccion = Frame(ventanaHerramientas, bg = COLOR_CARD, padx = 12, pady = 12)
+            marcoSeleccion = Frame(self.ventanaHerramientas, bg = COLOR_CARD, padx = 12, pady = 12)
             marcoSeleccion.pack(fill = "both", expand = True, padx = 20, pady = (0, 4))
 
             Label(
@@ -1951,7 +2202,7 @@ class Organizador:
                     if busquedaLimpia in normalizarTexto(nombreCarpeta):
                         listaCarpetas.insert("", END, text = nombreCarpeta, values = (nombreCarpeta,))
 
-            crearBarraBusqueda(
+            self.entradaBusquedaHerramientas = crearBarraBusqueda(
                 contenedorPadre = marcoSeleccion,
                 alCambiar = filtrarLista,
                 textoPlaceholder = "Buscar Carpeta...",
@@ -1984,9 +2235,11 @@ class Organizador:
                     nombreCarpeta = listaCarpetas.item(seleccion[0], "values")[0]
                     correrProceso(self.carpetasDestino[nombreCarpeta])
                 else:
-                    messagebox.showwarning("Atención", "Selecciona una carpeta de la lista.", parent = ventanaHerramientas)
+                    mostrarDialogo(self.ventanaHerramientas, "Atención", "Selecciona una carpeta de la lista.", "info")
 
             listaCarpetas.bind("<Double-Button-1>", procesarSeleccion)
+            registrarAtajo(self.ventanaHerramientas, ("<Control-b>", "<Control-B>"), lambda: self.enfocarBarraBusqueda(), ignorarInputs = False)
+            registrarAtajo(self.entradaBusquedaHerramientas, "<Escape>", lambda: quitarFocoBusqueda, ignorarInputs = False)
 
             btnProcesar = crearBoton(
                 marcoSeleccion,
@@ -1999,7 +2252,7 @@ class Organizador:
 
     def deshacerUltimoMovimiento(self):
         if not self.historialMovimientos:
-            messagebox.showinfo("Info", "No hay movimientos para deshacer")
+            mostrarDialogo(self.ventana, "Info", "No hay movimientos para deshacer", "info")
             return
 
         ultimo = self.historialMovimientos.pop()
@@ -2010,16 +2263,11 @@ class Organizador:
 
         try:
             if not os.path.exists(archivoActual):
-                messagebox.showerror("Error", f"El archivo '{ultimo['nombre']}' ya no existe en la carpeta destino.\nNo se puede deshacer.")
+                mostrarDialogo(self.ventana, "Error", f"El archivo '{ultimo['nombre']}' ya no existe en la carpeta destino.\nNo se puede deshacer.", "error")
                 return
 
             if os.path.exists(rutaOrigen):
-                respuesta = messagebox.askyesno(
-                    "Conflicto",
-                    "Ya existe un archivo con ese nombre en la carpeta origen.\n¿Sobrescribir?",
-                    icon = 'warning'
-                )
-                if not respuesta:
+                if not mostrarDialogo(self.ventana, "Conflicto", "Ya existe un archivo con ese nombre en la carpeta origen.\n¿Sobreescribir?", "pregunta"):
                     self.historialMovimientos.append(ultimo)
                     return
 
@@ -2033,7 +2281,7 @@ class Organizador:
                     self.indiceActual = 0
                 self.mostrarContenido()
 
-            self.ventana.after(100, lambda: messagebox.showinfo("Deshecho", f"'{ultimo['nombre']}' restaurado a su ubicación original"))
+            self.ventana.after(100, lambda: mostrarDialogo(self.ventana, "Deshecho", f"'{ultimo['nombre']}' restaurado a su ubicación original", "info"))
 
             if not self.historialMovimientos:
                 self.btnDeshacer.config(state = 'disabled', bg = COLOR_BTN_SEC)
@@ -2041,7 +2289,7 @@ class Organizador:
         except Exception as e:
             self.historialMovimientos.append(ultimo)
             log(archivoFuente, f"No se pudo deshacer el último movimiento: {e}")
-            messagebox.showerror('Error', f"No se pudo deshacer el último movimiento.")
+            mostrarDialogo(self.ventana, 'Error', f"No se pudo deshacer el último movimiento.", "error")
 
     def iniciarVideoInline(self, rutaVideo, anchoMax, altoMax):
         with silenciarSalidaC():

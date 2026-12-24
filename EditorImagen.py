@@ -12,7 +12,8 @@ from PIL import Image, ImageTk
 from moviepy import VideoFileClip
 from tkinter import Toplevel, Canvas, messagebox, Frame, Label
 from Helpers import crearBoton, log, COLOR_BG, COLOR_BLACK, COLOR_BORDER, COLOR_CUTTING, COLOR_OUT_SELECTION, \
-    COLOR_SELECTION, COLOR_TEXT, COLOR_ACCENT, silenciarSalidaC, FONT_LABELS, COLOR_SURFACE, FONT_BUTTON
+    COLOR_SELECTION, COLOR_TEXT, COLOR_ACCENT, silenciarSalidaC, FONT_LABELS, COLOR_SURFACE, FONT_BUTTON, \
+    estilizarVentana
 
 # Desactivar mensajes de FFmpeg de OpenCV
 os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"
@@ -95,6 +96,7 @@ class EditorImagen:
         posY = max(10, ventanaPadre.winfo_y() + 15)
         self.ventana.geometry(f"{anchoVentana}x{altoVentana}+{posX}+{posY}")
         self.ventana.update()
+        estilizarVentana(self.ventana, COLOR_BG, COLOR_BORDER)
 
         self.anchoLineaTiempo = min(400, anchoVentana - 280)
 

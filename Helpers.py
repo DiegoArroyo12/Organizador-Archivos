@@ -3,9 +3,11 @@ import os
 import shutil
 import threading
 import time
+import ctypes
+import platform
 from contextlib import contextmanager
 from PIL import Image, ImageTk
-from tkinter import Button, END, Entry, Frame, StringVar, ttk
+from tkinter import Button, END, Entry, Frame, StringVar, ttk, Toplevel, Label
 from typing import Literal
 
 # Paleta de Colores
@@ -51,6 +53,142 @@ MESES = {
 }
 
 bloqueoStderr = threading.RLock()
+
+def hexAColorWin(colorHex: str) -> int:
+    colorHex = colorHex.lstrip("#")
+    r = int(colorHex[0:2], 16)
+    g = int(colorHex[2:4], 16)
+    b = int(colorHex[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+def estilizarVentana(ventana, colorBarra: str = COLOR_BG, colorBorde: str = COLOR_BORDER):
+    if platform.system() != "Windows": return
+
+    try:
+        ventana.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(ventana.winfo_id())
+        if not hwnd:
+            hwnd = ventana.winfo_id()
+
+        dWapi = ctypes.windll.dwmapi
+
+        # Activa, modo oscuro en la barra de título (Windows 10 y 11)
+        modoOscuro = ctypes.c_int(1)
+        dWapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(modoOscuro), ctypes.sizeof(modoOscuro))
+
+        # Personaliza color de barra de título y borde (Windows 11)
+        valorBarra = ctypes.c_int(hexAColorWin(colorBarra))
+        valorBorde = ctypes.c_int(hexAColorWin(colorBorde))
+        dWapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(valorBarra), ctypes.sizeof(valorBarra))
+        dWapi.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(valorBorde), ctypes.sizeof(valorBorde))
+    except Exception as error:
+        log("Helpers", f"No se pudo estilizar la ventana: {error}")
+
+class MenuDesplegable:
+    def __init__(self, ventanaPadre, opciones, fuente = FONT_MAIN):
+        self.ventanaPadre = ventanaPadre
+        self.opciones = opciones
+        self.fuente = fuente
+        self.popup = None
+        self.idClickGlobal = None
+
+    def mostrar(self, botonOrigen):
+        if self.popup and self.popup.winfo_exists():
+            self.cerrar()
+            return
+
+        self.popup = Toplevel(self.ventanaPadre)
+        self.popup.overrideredirect(True)
+        self.popup.configure(
+            bg = COLOR_CARD,
+            highlightbackground = COLOR_BORDER,
+            highlightthickness = 3
+        )
+
+        contenedor = Frame(self.popup, bg = COLOR_CARD, padx = 4, pady = 4)
+        contenedor.pack(fill = "both", expand = True)
+
+        for opcion in self.opciones:
+            if opcion is None:
+                separador = Frame(contenedor, bg = COLOR_BORDER, height = 1)
+                separador.pack(fill = "x", padx = 6, pady = 4)
+                continue
+
+            texto, comando = opcion
+            item = Label(
+                contenedor,
+                text = texto,
+                bg = COLOR_CARD,
+                fg = COLOR_TEXT,
+                font = self.fuente,
+                anchor = "w",
+                padx = 12,
+                pady = 6,
+                cursor = "hand2"
+            )
+            item.pack(fill = "x")
+
+            item.bind("<Enter>", lambda _e, lbl = item: lbl.config(bg = COLOR_ACCENT))
+            item.bind("<Leave>", lambda _e, lbl = item: lbl.config(bg = COLOR_CARD))
+            item.bind("<Button-1>", lambda _e, cmd = comando: self.ejecutar(cmd))
+
+        self.popup.update_idletasks()
+        x = botonOrigen.winfo_rootx()
+        y = botonOrigen.winfo_rooty() + botonOrigen.winfo_height() + 1
+        self.popup.geometry(f"+{x}+{y}")
+        self.popup.lift()
+
+        self.popup.bind("<Escape>", lambda _e: self.cerrar())
+        self.idClickGlobal = self.ventanaPadre.bind("<Button-1>", self.verificarClickExterno, add = "+")
+
+    def ejecutar(self, comando):
+        self.cerrar()
+        if comando: comando()
+
+    def verificarClickExterno(self, evento):
+        if not self.popup or not self.popup.winfo_exists(): return
+
+        x1 = self.popup.winfo_rootx()
+        y1 = self.popup.winfo_rooty()
+        x2 = x1 + self.popup.winfo_width()
+        y2 = y1 + self.popup.winfo_height()
+
+        if not (x1 <= evento.x_root <= x2 and y1 <= evento.y_root <= y2):
+            self.cerrar()
+
+    def cerrar(self):
+        if self.idClickGlobal:
+            try:
+                self.ventanaPadre.unbind("<Button-1>", self.idClickGlobal)
+            except Exception as error:
+                log("Helpers", f"No se pudo cerrar la ventana: {error}")
+                pass
+            self.idClickGlobal = None
+
+        if self.popup and self.popup.winfo_exists():
+            self.popup.destroy()
+        self.popup = None
+
+def configurarIconoGlobal(ventana, rutaIcono: str):
+    if platform.system() == "Windows":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("organizador.archivos.app.1.0")
+        except Exception as error:
+            log("Helpers", f"No se pudo estilizar la ventana: {error}")
+            pass
+
+    if not os.path.exists(rutaIcono):
+        return None
+
+    try:
+        imagenIcono = Image.open(rutaIcono)
+        iconoTk = ImageTk.PhotoImage(imagenIcono)
+        # True aplica el icono a la ventana principal y a todos los Toplevel y popups
+        ventana.iconphoto(True, iconoTk)
+        return iconoTk
+    except Exception as error:
+        log("Helpers", f"No se pudo cargar el icono: {error}")
+        return None
 
 def log(fuenteLog: str, mensaje: str):
     try:
@@ -102,6 +240,23 @@ def limpiarBasuraSistema(rutaCarpeta: str, recursivo: bool = True) -> int:
 
     return eliminados
 
+def centrarVentana(ventana, ancho = None, alto = None, tamanoMinimo = False):
+    ventana.update_idletasks()
+
+    anchoFinal = ancho if ancho is not None else max(ventana.winfo_width(), ventana.winfo_reqwidth())
+    altoFinal = alto if alto is not None else max(ventana.winfo_height(), ventana.winfo_reqheight())
+
+    posX = max(0, (ventana.winfo_screenwidth() - anchoFinal) // 2)
+    posY = max(0, (ventana.winfo_screenheight() - altoFinal) // 2)
+
+    if ancho is not None and alto is not None:
+        ventana.geometry(f"{anchoFinal}x{altoFinal}+{posX}+{posY}")
+    else:
+        ventana.geometry(f"+{posX}+{posY}")
+
+    if tamanoMinimo:
+        ventana.minsize(anchoFinal, altoFinal)
+
 def moverArchivoSeguro(origen: str, destino: str, reintentos: int = 8, espera: float = 0.35):
     ultimoError = None
     for _ in range(reintentos):
@@ -126,17 +281,29 @@ def cargarIcono(ruta: str, tamano: tuple[int, int] = (16, 16)) -> ImageTk.PhotoI
 def normalizarTexto(texto):
     return " ".join(texto.lower().replace("_", " ").replace("-", " ").split())
 
-def registrarAtajo(contenedor, teclas, accion):
+def registrarAtajo(contenedor, teclas, accion, ignorarInputs = True):
+    parametros = inspect.signature(accion).parameters.values()
+    requiereEvento = any(
+        p.default is inspect.Parameter.empty and p.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.VAR_POSITIONAL
+        )
+        for p in parametros
+    )
+
     def manejador(evento = None):
-        parametros = inspect.signature(accion).parameters
-        if evento and evento.widget.winfo_class() in ('Entry', 'TEntry', 'Text'):
-            return
-        if parametros: accion(evento)
+        if ignorarInputs and evento and evento.widget.winfo_class() in ('Entry', 'TEntry', 'Text'): return
+        if requiereEvento: accion(evento)
         else: accion()
 
     listaTeclas = (teclas,) if isinstance(teclas, str) else teclas
     for tecla in listaTeclas:
         contenedor.bind(tecla, manejador)
+
+def quitarFocoBusqueda(evento):
+    ventanaActiva = evento.widget.winfo_toplevel()
+    ventanaActiva.focus_set()
 
 class ScrollAuto(ttk.Scrollbar):
     def __init__(self, contenedor = None, orient = "vertical", widgetHermano = None, **kwargs):
@@ -280,3 +447,103 @@ def crearBarraBusqueda(contenedorPadre, alCambiar, textoPlaceholder = "Buscar...
     btnLimpiar.bind("<Leave>", lambda _e: btnLimpiar.config(fg = COLOR_TEXT_MUTED))
 
     return entrada
+
+def mostrarDialogo(ventanaPadre, titulo, mensaje, tipo = "info"):
+    resultado = {"valor": False}
+
+    coloresTipo = {
+        "info": COLOR_ACCENT,
+        "pregunta": COLOR_ACCENT,
+        "advertencia": COLOR_WARNING,
+        "error": COLOR_DANGER
+    }
+    colorAcento = coloresTipo.get(tipo, COLOR_ACCENT)
+
+    dialogo = Toplevel(ventanaPadre)
+    dialogo.title(titulo)
+    dialogo.configure(bg = COLOR_BG)
+    dialogo.resizable(False, False)
+    dialogo.transient(ventanaPadre)
+    dialogo.grab_set()
+    dialogo.focus_force()
+
+    # Barra superior de acento según el tipo de mensaje
+    Frame(dialogo, bg = colorAcento, height = 3).pack(fill = "x", side = "top")
+
+    contenedor = Frame(dialogo, bg = COLOR_BG, padx = 24, pady = 20)
+    contenedor.pack(fill = "both", expand = True)
+
+    Label(
+        contenedor,
+        text = titulo,
+        bg = COLOR_BG,
+        fg = COLOR_TEXT,
+        font = FONT_BOLD,
+        anchor = "w"
+    ).pack(fill = "x", pady = (0, 8))
+
+    Label(
+        contenedor,
+        text = mensaje,
+        bg = COLOR_BG,
+        fg = COLOR_TEXT_MUTED,
+        font = FONT_MAIN,
+        anchor = "w",
+        justify = "left",
+        wraplength = 380
+    ).pack(fill = "x", pady = (0, 20))
+
+    pie = Frame(contenedor, bg = COLOR_BG)
+    pie.pack(fill = "x")
+
+    def confirmar(_evento = None):
+        resultado["valor"] = True
+        dialogo.destroy()
+
+    def cancelar(_evento = None):
+        resultado["valor"] = False
+        dialogo.destroy()
+
+    if tipo == "pregunta":
+        crearBoton(
+            contenedorPadre = pie,
+            texto = "Estoy de acuerdo",
+            comando = confirmar,
+            colorFondo = colorAcento,
+            colorTexto = COLOR_TEXT,
+            fuente = FONT_BOLD,
+            relleno = (22, 8),
+            empaquetar = False
+        ).pack(side = "right")
+
+        crearBoton(
+            contenedorPadre = pie,
+            texto = "Cancelar",
+            comando = cancelar,
+            colorFondo = COLOR_CARD,
+            colorTexto = COLOR_TEXT,
+            fuente = FONT_MAIN,
+            relleno = (22, 8),
+            empaquetar = False
+        ).pack(side = "right", padx = (0, 10))
+    else:
+        crearBoton(
+            contenedorPadre = pie,
+            texto = "Entendido",
+            comando = confirmar,
+            colorFondo = colorAcento,
+            colorTexto = COLOR_TEXT,
+            fuente = FONT_BOLD,
+            relleno = (24, 8),
+            empaquetar = False
+        ).pack(side = "right")
+
+    dialogo.bind("<Return>", confirmar)
+    dialogo.bind("<Escape>", cancelar)
+    dialogo.protocol("WM_DELETE_WINDOW", cancelar)
+
+    centrarVentana(dialogo)
+    estilizarVentana(dialogo, COLOR_BG, COLOR_BORDER)
+
+    ventanaPadre.wait_window(dialogo)
+    return resultado["valor"]
