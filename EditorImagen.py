@@ -10,10 +10,10 @@ import uuid
 import pygame
 from PIL import Image, ImageTk
 from moviepy import VideoFileClip
-from tkinter import Toplevel, Canvas, messagebox, Frame, Label
+from tkinter import Toplevel, Canvas, Frame, Label
 from Helpers import crearBoton, log, COLOR_BG, COLOR_BLACK, COLOR_BORDER, COLOR_CUTTING, COLOR_OUT_SELECTION, \
     COLOR_SELECTION, COLOR_TEXT, COLOR_ACCENT, silenciarSalidaC, FONT_LABELS, COLOR_SURFACE, FONT_BUTTON, \
-    estilizarVentana
+    estilizarVentana, mostrarDialogo
 
 # Desactivar mensajes de FFmpeg de OpenCV
 os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"
@@ -129,7 +129,7 @@ class EditorImagen:
                 imagenBase = self.imagenOriginal
         except Exception as error:
             log(archivoFuente, f"No se pudo cargar el archivo: {error}")
-            messagebox.showerror("Error", "No se pudo cargar el archivo")
+            mostrarDialogo(self.ventana, "Error", "No se pudo cargar el archivo", "error")
             self.cerrarVentana()
             return
 
@@ -239,8 +239,8 @@ class EditorImagen:
             colorTexto = COLOR_TEXT,
             fuente = FONT_BUTTON,
             rutaImagen = 'iconos/guardar.png',
-            tamanoImagen = (24, 24),
-            relleno = (40, 12),
+            tamanoImagen = (40, 40),
+            relleno = (20, 12),
             estado = 'disabled',
             empaquetar = False
         )
@@ -863,7 +863,7 @@ class EditorImagen:
 
             if self.modoVideo:
                 if not coordsReales and not self.tieneRecorteDuracion() and self.anguloRotacion == 0:
-                    messagebox.showwarning("Advertencia", "Realiza un recorte o rotación antes de aplicar.")
+                    mostrarDialogo(self.ventana, "Advertencia", "Realiza un recorte o rotación antes de aplicar.", "advertencia")
                     return
 
                 datosEdicion = {
@@ -879,7 +879,7 @@ class EditorImagen:
                 return
 
             if not coordsReales and self.anguloRotacion == 0:
-                messagebox.showwarning("Advertencia", "Primero selecciona un área o rota la imagen.")
+                mostrarDialogo(self.ventana, "Advertencia", "Primero selecciona un área o rota la imagen.", "advertencia")
                 return
 
             if not self.imagenOriginal or not os.path.exists(self.rutaArchivo):
@@ -900,7 +900,7 @@ class EditorImagen:
                 os.replace(rutaTemporal, self.rutaArchivo)
 
             self.cerrarVentana()
-            messagebox.showinfo("Guardado", "Cambios aplicados correctamente")
+            mostrarDialogo(self.ventana, "Guardado", "Cambios aplicados correctamente", "info")
 
             if self.alGuardar:
                 self.alGuardar()
@@ -908,4 +908,4 @@ class EditorImagen:
         except Exception as error:
             traceback.print_exc()
             log(archivoFuente, f"No se pudieron guardar los cambios: {error}")
-            messagebox.showerror("Error", "No se pudieron guardar los cambios")
+            mostrarDialogo(self.ventana, "Error", "No se pudieron guardar los cambios", "error")

@@ -5,9 +5,12 @@ import threading
 import time
 import ctypes
 import platform
+import re
+import math
 from contextlib import contextmanager
 from PIL import Image, ImageTk
-from tkinter import Button, END, Entry, Frame, StringVar, ttk, Toplevel, Label
+from tkinter import Button, END, Entry, Frame, StringVar, ttk, Toplevel, Label, Text
+from tkinter import font as tkFont
 from typing import Literal
 
 # Paleta de Colores
@@ -34,13 +37,17 @@ COLOR_OUT_SELECTION = "gray50"
 COLOR_TEXT_DARK = "#555555"
 COLOR_BLACK = "#000000"
 
+bloqueoStderr = threading.RLock()
+sistemaActual = platform.system()
+
 # Fuentes
-FONT_DESC = ("Segoe UI", 8)
-FONT_MAIN = ("Segoe UI", 10)
-FONT_BOLD = ("Segoe UI", 11, "bold")
-FONT_LABELS = ("Segoe UI", 12, "bold")
-FONT_BUTTON = ("Segoe UI", 16, "bold")
-FONT_TITLE = ("Segoe UI", 20, "bold")
+FUENTE_BASE = "Helvetica Neue" if sistemaActual == "Darwin" else "Segoe UI"
+FONT_DESC = (FUENTE_BASE, 8)
+FONT_MAIN = (FUENTE_BASE, 10)
+FONT_BOLD = (FUENTE_BASE, 11, "bold")
+FONT_LABELS = (FUENTE_BASE, 12, "bold")
+FONT_BUTTON = (FUENTE_BASE, 16, "bold")
+FONT_TITLE = (FUENTE_BASE, 20, "bold")
 
 EXTENSIONES_IMAGEN = ('.png', '.jpg', '.jpeg', '.bmp', '.gif', '.heic', '.heif', '.webp')
 EXTENSIONES_VIDEO = ('.mp4', '.avi', '.mov', '.mkv')
@@ -51,8 +58,6 @@ MESES = {
     5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
     9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"
 }
-
-bloqueoStderr = threading.RLock()
 
 def hexAColorWin(colorHex: str) -> int:
     colorHex = colorHex.lstrip("#")
@@ -136,6 +141,7 @@ class MenuDesplegable:
         x = botonOrigen.winfo_rootx()
         y = botonOrigen.winfo_rooty() + botonOrigen.winfo_height() + 1
         self.popup.geometry(f"+{x}+{y}")
+        self.popup.transient(self.ventanaPadre)
         self.popup.lift()
 
         self.popup.bind("<Escape>", lambda _e: self.cerrar())
@@ -168,6 +174,17 @@ class MenuDesplegable:
         if self.popup and self.popup.winfo_exists():
             self.popup.destroy()
         self.popup = None
+
+def obtenerDireccionScroll(evento):
+    if evento.num == 4:
+        return -1
+    if evento.num == 5:
+        return 1
+    if evento.delta == 0:
+        return 0
+    if platform.system() == "Darwin":
+        return -1 if evento.delta > 0 else 1
+    return int(-1 * (evento.delta / 120))
 
 def configurarIconoGlobal(ventana, rutaIcono: str):
     if platform.system() == "Windows":
@@ -342,6 +359,23 @@ def ajusteBrilloColor(colorHex, factor):
         log("Helpers", f"Error ajustando color {colorHex}: {e}")
         return colorHex
 
+def actualizarTextoBoton(boton, texto, fuenteBase = FONT_BUTTON, tamanoMin = 7, anchoFallback = 220):
+    boton.update_idletasks()
+    anchoDisponible = boton.winfo_width() - 24
+    if anchoDisponible <= 20: anchoDisponible = anchoFallback
+
+    familia: str = str(fuenteBase[0])
+    tamanoActual: int = int(fuenteBase[1])
+    estilo: Literal['normal', 'bold'] = fuenteBase[2] if len(fuenteBase) > 2 else "normal"
+
+    fuenteMedida = tkFont.Font(family = familia, size = tamanoActual, weight = estilo)
+
+    while fuenteMedida.measure(texto) > anchoDisponible and tamanoActual > tamanoMin:
+        tamanoActual -= 1
+        fuenteMedida.configure(size = tamanoActual)
+
+    boton.config(text = texto, font = (familia, tamanoActual, estilo))
+
 def crearBoton(
     contenedorPadre, # Contenedor Principal
     texto = '',
@@ -478,20 +512,40 @@ def mostrarDialogo(ventanaPadre, titulo, mensaje, tipo = "info"):
         text = titulo,
         bg = COLOR_BG,
         fg = COLOR_TEXT,
-        font = FONT_BOLD,
+        font = FONT_TITLE,
         anchor = "w"
     ).pack(fill = "x", pady = (0, 8))
 
-    Label(
+    textoMensaje = Text(
         contenedor,
-        text = mensaje,
+        width = 50,
+        height = 1,
         bg = COLOR_BG,
         fg = COLOR_TEXT_MUTED,
         font = FONT_MAIN,
-        anchor = "w",
-        justify = "left",
-        wraplength = 380
-    ).pack(fill = "x", pady = (0, 20))
+        wrap = "word",
+        bd = 0,
+        highlightthickness = 0,
+        relief = "flat",
+        cursor = "arrow"
+    )
+    textoMensaje.tag_configure("negrita", font = FONT_BOLD, foreground = COLOR_TEXT)
+
+    partesMensaje = re.split(r"(\*\*.*?\*\*)", mensaje)
+    for parte in partesMensaje:
+        if parte.startswith("**") and parte.endswith("**"):
+            textoMensaje.insert("end", parte[2:-2], "negrita")
+        else:
+            textoMensaje.insert("end", parte)
+
+    textoPlano = mensaje.replace("**", "")
+    lineasCalculadas = sum(
+        max(1, math.ceil(len(linea) / 48))
+        for linea in textoPlano.split("\n")
+    )
+
+    textoMensaje.config(height = lineasCalculadas, state = "disabled")
+    textoMensaje.pack(fill = "x", pady = (0, 20))
 
     pie = Frame(contenedor, bg = COLOR_BG)
     pie.pack(fill = "x")
@@ -520,9 +574,9 @@ def mostrarDialogo(ventanaPadre, titulo, mensaje, tipo = "info"):
             contenedorPadre = pie,
             texto = "Cancelar",
             comando = cancelar,
-            colorFondo = COLOR_CARD,
+            colorFondo = COLOR_BTN_SEC,
             colorTexto = COLOR_TEXT,
-            fuente = FONT_MAIN,
+            fuente = FONT_BOLD,
             relleno = (22, 8),
             empaquetar = False
         ).pack(side = "right", padx = (0, 10))
@@ -534,7 +588,7 @@ def mostrarDialogo(ventanaPadre, titulo, mensaje, tipo = "info"):
             colorFondo = colorAcento,
             colorTexto = COLOR_TEXT,
             fuente = FONT_BOLD,
-            relleno = (24, 8),
+            relleno = (22, 8),
             empaquetar = False
         ).pack(side = "right")
 

@@ -2,8 +2,6 @@ import os
 import warnings
 import logging
 
-import gc
-
 # Oculta el saludo inicial de pygame
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 
@@ -25,6 +23,7 @@ os.environ['OPENCV_LOG_LEVEL'] = 'OFF'
 os.environ["OPENCV_LOG_LEVEL"] = "SILENT"
 os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"  # -8 equivale a AV_LOG_QUIET en FFmpeg
 
+import gc
 import uuid
 import tempfile
 import traceback
@@ -34,7 +33,7 @@ import webbrowser
 from typing import Any
 from PIL import ImageSequence
 from moviepy import VideoFileClip, vfx
-from tkinter import Tk, filedialog, Canvas, LEFT, RIGHT, Scale, Text
+from tkinter import Tk, filedialog, Canvas, LEFT, RIGHT, Scale
 from pillow_heif import register_heif_opener
 
 from Helpers import *
@@ -47,6 +46,7 @@ from EditorImagen import EditorImagen
 register_heif_opener()
 
 sistema = platform.system()
+teclaMod = "Command" if platform.system() == "Darwin" else "Control"
 archivoFuente = "OrganizadorArchivos"
 urlSitioWeb = "https://diegoarroyo.netlify.app/index.html"
 
@@ -185,7 +185,7 @@ class Organizador:
         self.ventana.title("Organizador de Archivos")
         self.ventana.configure(bg = COLOR_BG)
         self.ventana.resizable(True, True)
-        self.ventana.minsize(1100, 850)
+        self.ventana.minsize(1100, 940)
         self.ventana.protocol("WM_DELETE_WINDOW", self.cerrarAplicacion)
 
         # Variables por Sistema Operativo
@@ -407,10 +407,8 @@ class Organizador:
         def scrollRuedaAyuda(evento):
             if canvasAtajos.yview() == (0.0, 1.0):
                 return
-            if evento.num == 4 or evento.delta > 0:
-                canvasAtajos.yview_scroll(-1, "units")
-            elif evento.num == 5 or evento.delta < 0:
-                canvasAtajos.yview_scroll(1, "units")
+            direccion = obtenerDireccionScroll(evento)
+            if direccion != 0: canvasAtajos.yview_scroll(direccion, "units")
 
         ventanaAyuda.bind("<MouseWheel>", scrollRuedaAyuda)
         ventanaAyuda.bind("<Button-4>", scrollRuedaAyuda)
@@ -545,7 +543,7 @@ class Organizador:
         marcoInfoArchivo = Frame(frameArchivoActual, bg = COLOR_CARD)
         marcoInfoArchivo.pack(side = "top", fill = "x")
 
-        canvasInfo = Canvas(marcoInfoArchivo, bg = COLOR_CARD, highlightthickness = 0, height = 60)
+        canvasInfo = Canvas(marcoInfoArchivo, bg = COLOR_CARD, highlightthickness = 0, height = 110)
         scrollInfo = ScrollAuto(
             marcoInfoArchivo,
             orient = "vertical",
@@ -581,25 +579,33 @@ class Organizador:
         )
         self.lblMetadatos.pack(anchor = "w")
 
+        def ajustarAnchoCanvas(evento):
+            canvasInfo.itemconfig(idVentanaInfo, width = evento.width)
+            canvasInfo.configure(scrollregion = canvasInfo.bbox("all"))
+
         def actualizarScrollInfo(_evento = None):
-            altoMax = 140
-            altoContenido = frameTextoArchivo.winfo_reqheight()
-            canvasInfo.itemconfig(idVentanaInfo, width = canvasInfo.winfo_width())
-            canvasInfo.configure(
-                height = min(altoContenido, altoMax),
-                scrollregion = canvasInfo.bbox("all")
-            )
+            canvasInfo.configure(scrollregion = canvasInfo.bbox("all"))
+
+        frameTextoArchivo.bind("<Configure>", actualizarScrollInfo)
+        canvasInfo.bind("<Configure>", ajustarAnchoCanvas)
 
         def scrollRuedaInfo(evento):
             if canvasInfo.yview() != (0.0, 1.0):
-                direccion = -1 if (evento.num == 4 or evento.delta > 0) else 1
-                canvasInfo.yview_scroll(direccion, "units")
+                direccion = obtenerDireccionScroll(evento)
+                if direccion != 0: canvasInfo.yview_scroll(direccion, "units")
 
-        frameTextoArchivo.bind("<Configure>", actualizarScrollInfo)
-        canvasInfo.bind("<Configure>", actualizarScrollInfo)
+        def activarScrollInfo(_evento = None):
+            canvasInfo.bind_all("<MouseWheel>", scrollRuedaInfo)
+            canvasInfo.bind_all("<Button-4>", scrollRuedaInfo)
+            canvasInfo.bind_all("<Button-5>", scrollRuedaInfo)
 
-        for widgetInfo in (canvasInfo, frameTextoArchivo, self.lblNombreArchivo, self.lblMetadatos):
-            registrarAtajo(widgetInfo, ("<MouseWheel>", "<Button-4>", "<Button-5>"), scrollRuedaInfo)
+        def desactivarScrollInfo(_evento = None):
+            canvasInfo.unbind_all("<MouseWheel>")
+            canvasInfo.unbind_all("<Button-4>")
+            canvasInfo.unbind_all("<Button-5>")
+
+        marcoInfoArchivo.bind("<Enter>", activarScrollInfo)
+        marcoInfoArchivo.bind("<Leave>", desactivarScrollInfo)
 
         # PANEL CENTRAL
         panelCentral = Frame(self.ventana, bg = COLOR_BG)
@@ -735,7 +741,7 @@ class Organizador:
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             if self.btnDeshacer['state'] == 'normal': self.deshacerUltimoMovimiento()
 
-        registrarAtajo(self.ventana, ('<Control-z>', '<Control-Z>'), atajoDeshacer)
+        registrarAtajo(self.ventana, (f'<{teclaMod}-z>', f'<{teclaMod}-Z>'), atajoDeshacer)
 
         if sistema == 'Darwin':
             registrarAtajo(self.ventana, ('<Command-z>', '<Command-Z>'), atajoDeshacer)
@@ -752,33 +758,33 @@ class Organizador:
 
         registrarAtajo(self.ventana, '<Right>', atajoSiguiente)
 
-        registrarAtajo(self.ventana, ("<Control-m>", "<Control-M>"), self.alternarModoClasificacion)
-        registrarAtajo(self.ventana, ("<Control-b>", "<Control-B>"), self.enfocarBarraBusqueda, ignorarInputs = False)
+        registrarAtajo(self.ventana, (f'<{teclaMod}-m>', f'<{teclaMod}-M>'), self.alternarModoClasificacion)
+        registrarAtajo(self.ventana, (f'<{teclaMod}-b>', f'<{teclaMod}-B>'), self.enfocarBarraBusqueda, ignorarInputs = False)
         registrarAtajo(self.entradaFiltro, "<Escape>", quitarFocoBusqueda, ignorarInputs = False)
 
         def atajoCarpetaOrigen(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             self.seleccionarCarpeta()
 
-        registrarAtajo(self.ventana, ('<Control-o>', '<Control-O>'), atajoCarpetaOrigen)
+        registrarAtajo(self.ventana, (f'<{teclaMod}-o>', f'<{teclaMod}-O>'), atajoCarpetaOrigen)
 
         def atajoCarpetaDestino(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             self.carpetaPrincipalDestino()
 
-        registrarAtajo(self.ventana, ('<Control-d>', '<Control-D>'), atajoCarpetaDestino)
+        registrarAtajo(self.ventana, (f'<{teclaMod}-d>', f'<{teclaMod}-D>'), atajoCarpetaDestino)
 
         def atajoNuevaCarpeta(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             self.nuevaCarpetaPopup()
 
-        registrarAtajo(self.ventana, ('<Control-n>', '<Control-N>'), atajoNuevaCarpeta)
+        registrarAtajo(self.ventana, (f'<{teclaMod}-n>', f'<{teclaMod}-N>'), atajoNuevaCarpeta)
 
         def atajoHerramientas(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
             self.menuHerramientas()
 
-        registrarAtajo(self.ventana, ('<Control-h>', '<Control-H>'), atajoHerramientas)
+        registrarAtajo(self.ventana, (f'<{teclaMod}-h>', f'<{teclaMod}-H>'), atajoHerramientas)
 
         def atajoEliminar(event = None):
             if event and event.widget.winfo_class() in ('Entry', 'Text'): return
@@ -828,10 +834,8 @@ class Organizador:
             self.canvas.yview_scroll(1, "units")
 
     def scrollHorizontal(self, evento):
-        if evento.num == 4 or evento.delta > 0:
-            self.canvas.xview_scroll(-1, "units")
-        elif evento.num == 5 or evento.delta < 0:
-            self.canvas.xview_scroll(1, "units")
+        direccion = obtenerDireccionScroll(evento)
+        if direccion != 0: self.canvas.xview_scroll(direccion, "units")
 
     def cambiarModo(self, nuevoModo: str):
         if self.modoClasificacion == nuevoModo: return
@@ -991,7 +995,7 @@ class Organizador:
         ]
 
         if not archivosImagen:
-            mostrarDialogo(self.ventana, "Vista Previa", f"La carpeta '{nombreCarpeta}' no tiene imágenes aún.", "info")
+            mostrarDialogo(self.ventana, "Vista Previa", f"La carpeta **'{nombreCarpeta}'** no tiene imágenes aún.", "info")
             return
 
         rutasActuales = []
@@ -1088,7 +1092,7 @@ class Organizador:
                 lambda: [mostrarDialogo(
                     vistaPrevia,
                     "Éxito",
-                    f"Memoria de {nombreCarpeta} actualizada con {totalCargadas} rostro(s) válido(s).",
+                    f"Memoria de **{nombreCarpeta}** actualizada con **{totalCargadas}** rostro(s) válido(s).",
                     "info"
                     ),
                     vistaPrevia.destroy()
@@ -1523,7 +1527,7 @@ class Organizador:
 
     def abrirEditor(self, rutaImagen):
         if not os.path.exists(rutaImagen):
-            mostrarDialogo(self.ventana, "Error", f"El archivo no existe:\n{rutaImagen}", "error")
+            mostrarDialogo(self.ventana, "Error", f"El archivo no existe:\n**{rutaImagen}**", "error")
             return
 
         ext = os.path.splitext(rutaImagen)[1].lower()
@@ -1584,7 +1588,7 @@ class Organizador:
         self.detenerReproduccionInline()
 
         if not os.path.exists(rutaVideo):
-            mostrarDialogo(self.ventana, "Error", f"El archivo no existe:\n{rutaVideo}", "error")
+            mostrarDialogo(self.ventana, "Error", f"El archivo no existe:\n**{rutaVideo}**", "error")
             return
 
         def alRecibirEdicion(datos):
@@ -1711,7 +1715,8 @@ class Organizador:
                     self.ventana.unbind("<I>")
                     self.clasificar(claveCarpeta)
 
-                self.btnAccionIA.config(text = textoBoton, command = ejecutarMovimientoFecha)
+                actualizarTextoBoton(self.btnAccionIA, textoBoton)
+                self.btnAccionIA.config(command = ejecutarMovimientoFecha)
                 self.btnAccionIA.pack(fill = "x", pady = 5)
                 registrarAtajo(self.ventana, ("<i>", "<I>"), ejecutarMovimientoFecha)
 
@@ -1816,7 +1821,8 @@ class Organizador:
                             if nombreCarpeta in self.carpetasDestino:
                                 self.btnRecalcularIA.pack(fill = 'x', pady = 5)
                                 self.carpetaSugeridaActual = nombreCarpeta
-                                self.btnAccionIA.config(text = f"Mover a: {nombreCarpeta}", command = lambda: self.clasificar(nombreCarpeta))
+                                actualizarTextoBoton(self.btnAccionIA, f"Mover a: {nombreCarpeta}")
+                                self.btnAccionIA.config(command = lambda: self.clasificar(nombreCarpeta))
                                 self.btnAccionIA.pack(fill = 'x', pady = 5)
 
                                 def aceptarSugerenciaIA(event = None):
@@ -1855,7 +1861,7 @@ class Organizador:
         archivoActual = self.lista[self.indiceActual]
         nombreArchivo = os.path.basename(archivoActual)
 
-        if mostrarDialogo(self.ventana, "Confirmar Eliminación", f"¿Estás seguro de que deseas eliminar permanentemente este archivo del disco?\n\n{nombreArchivo}", "pregunta"):
+        if mostrarDialogo(self.ventana, "Confirmar Eliminación", f"¿Estás seguro de que deseas eliminar permanentemente este archivo del disco?\n\n**{nombreArchivo}**", "pregunta"):
             try:
                 self.detenerReproduccionInline()
                 os.remove(archivoActual)
@@ -1895,7 +1901,7 @@ class Organizador:
 
         try:
             if not os.path.exists(contenido):
-                mostrarDialogo(self.ventana, "Error", f"El archivo ya no existe:\n{nombreArchivo}", "error")
+                mostrarDialogo(self.ventana, "Error", f"El archivo ya no existe:\n**{nombreArchivo}**", "error")
                 return
 
             intentos = 0
@@ -1912,7 +1918,7 @@ class Organizador:
                     if intentos < maxIntentos:
                         time.sleep(delay_base * (1 + intentos * 0.1))
                     else:
-                        if mostrarDialogo(self.ventana, f"El archivo '{nombreArchivo}' sigue en uso por el sistema.\n\n"
+                        if mostrarDialogo(self.ventana, f"El archivo **'{nombreArchivo}'** sigue en uso por el sistema.\n\n"
                             "Estoy de acuerdo: Esperar 3 segundos y reintentar\n"
                             "Cancelar: Cancela el movimiento", "pregunta"):
                             time.sleep(3)
@@ -2007,7 +2013,7 @@ class Organizador:
             contenedorPadre = contenedorPrincipal,
             texto = "Crear",
             comando = confirmar,
-            colorFondo = COLOR_SUCCESS,
+            colorFondo = COLOR_ACCENT,
             relleno = (16, 6),
             expandir = False
         )
@@ -2238,7 +2244,7 @@ class Organizador:
                     mostrarDialogo(self.ventanaHerramientas, "Atención", "Selecciona una carpeta de la lista.", "info")
 
             listaCarpetas.bind("<Double-Button-1>", procesarSeleccion)
-            registrarAtajo(self.ventanaHerramientas, ("<Control-b>", "<Control-B>"), lambda: self.enfocarBarraBusqueda(), ignorarInputs = False)
+            registrarAtajo(self.ventanaHerramientas, (f'<{teclaMod}-b>', f'<{teclaMod}-B>'), lambda: self.enfocarBarraBusqueda(), ignorarInputs = False)
             registrarAtajo(self.entradaBusquedaHerramientas, "<Escape>", lambda: quitarFocoBusqueda, ignorarInputs = False)
 
             btnProcesar = crearBoton(
@@ -2263,7 +2269,7 @@ class Organizador:
 
         try:
             if not os.path.exists(archivoActual):
-                mostrarDialogo(self.ventana, "Error", f"El archivo '{ultimo['nombre']}' ya no existe en la carpeta destino.\nNo se puede deshacer.", "error")
+                mostrarDialogo(self.ventana, "Error", f"El archivo **'{ultimo['nombre']}'** ya no existe en la carpeta destino.\nNo se puede deshacer.", "error")
                 return
 
             if os.path.exists(rutaOrigen):
@@ -2281,7 +2287,7 @@ class Organizador:
                     self.indiceActual = 0
                 self.mostrarContenido()
 
-            self.ventana.after(100, lambda: mostrarDialogo(self.ventana, "Deshecho", f"'{ultimo['nombre']}' restaurado a su ubicación original", "info"))
+            self.ventana.after(100, lambda: mostrarDialogo(self.ventana, "Deshecho", f"**'{ultimo['nombre']}'** restaurado a su ubicación original", "info"))
 
             if not self.historialMovimientos:
                 self.btnDeshacer.config(state = 'disabled', bg = COLOR_BTN_SEC)
