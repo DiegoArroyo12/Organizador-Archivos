@@ -23,7 +23,6 @@ os.environ['OPENCV_LOG_LEVEL'] = 'OFF'
 os.environ["OPENCV_LOG_LEVEL"] = "SILENT"
 os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"  # -8 equivale a AV_LOG_QUIET en FFmpeg
 
-import gc
 import uuid
 import tempfile
 import traceback
@@ -1086,17 +1085,20 @@ class Organizador:
             btnGuardar.config(text = "Reentrenando...", state = "disabled", bg = COLOR_WARNING)
             self.ventana.update_idletasks()
 
-            def hiloTrabajo():
-                totalCargadas = self.ia.reentrenarCarpeta(nombreCarpeta, rutasActuales)
-                self.ventana.after(0,
-                lambda: [mostrarDialogo(
-                    vistaPrevia,
+            def finalizarReentrenamiento(totalCargadas):
+                if vistaPrevia.winfo_exists():
+                    vistaPrevia.destroy()
+
+                mostrarDialogo(
+                    self.ventana,
                     "Éxito",
                     f"Memoria de **{nombreCarpeta}** actualizada con **{totalCargadas}** rostro(s) válido(s).",
                     "info"
-                    ),
-                    vistaPrevia.destroy()
-                ])
+                )
+
+            def hiloTrabajo():
+                totalCargadas = self.ia.reentrenarCarpeta(nombreCarpeta, rutasActuales)
+                self.ventana.after(0, finalizarReentrenamiento, totalCargadas)
 
             threading.Thread(target = hiloTrabajo, daemon = True).start()
 
@@ -1811,7 +1813,7 @@ class Organizador:
             if res:
                 if isinstance(res, str):
                     def actualizarIA(resultado: str):
-                        if any(k in resultado for k in ("Desconocido", "No detecto", "Rostro No Visible", "Error")):
+                        if any(k in resultado for k in ("Desconocido", "No Detectó", "Rostro No Visible", "Error")):
                             self.btnAccionIA.pack_forget()
                             self.carpetaSugeridaActual = None
                             self.ventana.unbind('<i>')
@@ -1904,23 +1906,29 @@ class Organizador:
                 mostrarDialogo(self.ventana, "Error", f"El archivo ya no existe:\n**{nombreArchivo}**", "error")
                 return
 
+            gc.collect()
             intentos = 0
             maxIntentos = 8 if esVideo else 4
             delay_base = 0.4 if esVideo else 0.2
 
             while intentos < maxIntentos:
                 try:
-                    with open(contenido, 'rb'):
+                    with open(contenido, 'r+b'):
                         pass
                     break
                 except (PermissionError, IOError):
                     intentos += 1
+                    gc.collect()
                     if intentos < maxIntentos:
                         time.sleep(delay_base * (1 + intentos * 0.1))
                     else:
-                        if mostrarDialogo(self.ventana, f"El archivo **'{nombreArchivo}'** sigue en uso por el sistema.\n\n"
-                            "Estoy de acuerdo: Esperar 3 segundos y reintentar\n"
-                            "Cancelar: Cancela el movimiento", "pregunta"):
+                        if mostrarDialogo(
+                                self.ventana,
+                                "Archivo en uso",
+                                f"El archivo **'{nombreArchivo}'** sigue en uso por el sistema (o sincronizando con iCloud).\n\n"
+                                "¿Deseas esperar 3 segundos y reintentar?",
+                                "pregunta"
+                        ):
                             time.sleep(3)
                             intentos = 0
                         else:
@@ -2327,16 +2335,30 @@ class Organizador:
 
         self.crearControlesVideo()
 
-        def hiloAudio():
-            try:
-                self.clipMoviePy = VideoFileClip(rutaVideo)
-                if self.clipMoviePy.audio and not self.detenerAudio.is_set():
-                    self.clipMoviePy.audio.write_audiofile(self.archivoAudioTemp, logger = None)
-                    self.clipMoviePy.close()
-                    self.clipMoviePy = None
+        rutaAudioLocal = self.archivoAudioTemp
 
-                    if not self.detenerAudio.is_set() and os.path.exists(self.archivoAudioTemp):
-                        pygame.mixer.music.load(self.archivoAudioTemp)
+        def hiloAudio():
+            clipLocal = None
+            try:
+                if self.detenerAudio.is_set(): return
+
+                clipLocal = VideoFileClip(rutaVideo)
+                self.clipMoviePy = clipLocal
+
+                if self.detenerAudio.is_set(): return
+
+                if clipLocal.audio and rutaAudioLocal:
+                    clipLocal.audio.write_audiofile(rutaAudioLocal, logger = None)
+
+                    if getattr(clipLocal, "audio", None):
+                        clipLocal.audio.close()
+                    clipLocal.close()
+                    if self.clipMoviePy is clipLocal:
+                        self.clipMoviePy = None
+                    clipLocal = None
+
+                    if not self.detenerAudio.is_set() and os.path.exists(rutaAudioLocal):
+                        pygame.mixer.music.load(rutaAudioLocal)
                         pygame.mixer.music.set_volume(0.0 if self.videoSilenciado else 1.0)
                         segundoActual = self.obtenerTiempoActualVideo()
                         pygame.mixer.music.play(start = segundoActual)
@@ -2346,12 +2368,16 @@ class Organizador:
             except Exception as error:
                 log(archivoFuente, f"Error en audio inline: {error}")
             finally:
-                if self.clipMoviePy:
+                if clipLocal is not None:
                     try:
-                        self.clipMoviePy.close()
-                        self.clipMoviePy = None
+                        if getattr(clipLocal, "audio", None):
+                            clipLocal.audio.close()
+                        clipLocal.close()
                     except Exception as error:
-                        log(archivoFuente, f"Error en clipMoviePy: {error}")
+                        log(archivoFuente, f"Error al cerrar clipLocal: {error}")
+                    if self.clipMoviePy is clipLocal:
+                        self.clipMoviePy = None
+                gc.collect()
 
         threading.Thread(target = hiloAudio, daemon = True).start()
 
@@ -2440,11 +2466,14 @@ class Organizador:
 
         if self.clipMoviePy:
             try:
+                if getattr(self.clipMoviePy, "audio", None):
+                    self.clipMoviePy.audio.close()
                 self.clipMoviePy.close()
             except Exception as error:
                 log(archivoFuente, f"Error en clipMoviePy: {error}")
-                pass
             self.clipMoviePy = None
+
+        gc.collect()
 
         if self.archivoAudioTemp:
             rutaAudio = self.archivoAudioTemp

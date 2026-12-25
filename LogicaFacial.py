@@ -121,7 +121,7 @@ class Rostros:
             except Exception as e:
                 log(archivoFuente, f"Error leyendo caché, recalculando: {e}")
 
-        log(archivoFuente, f"Iniciando motor {self.detector}")
+        log(archivoFuente, f"Iniciando Motor {self.detector}")
 
         personas = [
             p for p in os.listdir(self.directorioSalida)
@@ -242,7 +242,7 @@ class Rostros:
 
         embeddingObjetivo = self.extraerEmbedding(rutaImagen, validarConfianza = False)
         if embeddingObjetivo is None:
-            return "Rostro no visible"
+            return "Rostro No Visible"
 
         mejorCoincidencia = None
         distanciaMinima = float('inf')

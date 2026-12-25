@@ -7,6 +7,7 @@ import ctypes
 import platform
 import re
 import math
+import gc
 from contextlib import contextmanager
 from PIL import Image, ImageTk
 from tkinter import Button, END, Entry, Frame, StringVar, ttk, Toplevel, Label, Text
@@ -276,13 +277,24 @@ def centrarVentana(ventana, ancho = None, alto = None, tamanoMinimo = False):
 
 def moverArchivoSeguro(origen: str, destino: str, reintentos: int = 8, espera: float = 0.35):
     ultimoError = None
+
     for _ in range(reintentos):
         try:
             shutil.move(origen, destino)
             return True
         except PermissionError as error:
             ultimoError = error
+            log("Helpers", str(ultimoError))
+            gc.collect()
             time.sleep(espera)
+
+    if os.path.exists(origen) and os.path.exists(destino):
+        try:
+            os.remove(destino)
+        except OSError as error:
+            log("Helpers", str(error))
+            pass
+
     raise ultimoError
 
 def cargarIcono(ruta: str, tamano: tuple[int, int] = (16, 16)) -> ImageTk.PhotoImage | None:
@@ -493,11 +505,14 @@ def mostrarDialogo(ventanaPadre, titulo, mensaje, tipo = "info"):
     }
     colorAcento = coloresTipo.get(tipo, COLOR_ACCENT)
 
+    while ventanaPadre is not None and not ventanaPadre.winfo_exists():
+        ventanaPadre = getattr(ventanaPadre, "master", None)
+
     dialogo = Toplevel(ventanaPadre)
     dialogo.title(titulo)
     dialogo.configure(bg = COLOR_BG)
     dialogo.resizable(False, False)
-    dialogo.transient(ventanaPadre)
+    if ventanaPadre is not None: dialogo.transient(ventanaPadre)
     dialogo.grab_set()
     dialogo.focus_force()
 
@@ -527,7 +542,9 @@ def mostrarDialogo(ventanaPadre, titulo, mensaje, tipo = "info"):
         bd = 0,
         highlightthickness = 0,
         relief = "flat",
-        cursor = "arrow"
+        cursor = "arrow",
+        pady = 4,
+        spacing3 = 2
     )
     textoMensaje.tag_configure("negrita", font = FONT_BOLD, foreground = COLOR_TEXT)
 
@@ -599,5 +616,7 @@ def mostrarDialogo(ventanaPadre, titulo, mensaje, tipo = "info"):
     centrarVentana(dialogo)
     estilizarVentana(dialogo, COLOR_BG, COLOR_BORDER)
 
-    ventanaPadre.wait_window(dialogo)
+    if ventanaPadre is not None: ventanaPadre.wait_window(dialogo)
+    else: dialogo.wait_window()
+
     return resultado["valor"]

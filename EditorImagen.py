@@ -900,7 +900,7 @@ class EditorImagen:
                 os.replace(rutaTemporal, self.rutaArchivo)
 
             self.cerrarVentana()
-            mostrarDialogo(self.ventana, "Guardado", "Cambios aplicados correctamente", "info")
+            mostrarDialogo(self.ventanaPadre, "Guardado", "Cambios aplicados correctamente", "info")
 
             if self.alGuardar:
                 self.alGuardar()
@@ -908,4 +908,4 @@ class EditorImagen:
         except Exception as error:
             traceback.print_exc()
             log(archivoFuente, f"No se pudieron guardar los cambios: {error}")
-            mostrarDialogo(self.ventana, "Error", "No se pudieron guardar los cambios", "error")
+            mostrarDialogo(self.ventanaPadre, "Error", "No se pudieron guardar los cambios", "error")
