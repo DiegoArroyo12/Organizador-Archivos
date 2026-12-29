@@ -46,6 +46,7 @@ register_heif_opener()
 
 sistema = platform.system()
 teclaMod = "Command" if platform.system() == "Darwin" else "Control"
+teclaMulti = "Cmd" if platform.system() == "Darwin" else "Ctrl"
 archivoFuente = "OrganizadorArchivos"
 urlSitioWeb = "https://diegoarroyo.netlify.app/index.html"
 
@@ -279,10 +280,10 @@ class Organizador:
             boton.bind("<Button-1>", alClick)
 
         agregarBotonMenu("Archivo", [
-            ("Seleccionar Carpeta Origen (Ctrl + O)", self.seleccionarCarpeta),
-            ("Seleccionar Carpeta Destino (Ctrl + D)", self.carpetaPrincipalDestino),
+            (f"Seleccionar Carpeta Origen ({teclaMulti} + O)", self.seleccionarCarpeta),
+            (f"Seleccionar Carpeta Destino ({teclaMulti} + D)", self.carpetaPrincipalDestino),
             None,
-            ("Salir", self.ventana.quit)
+            ("Recalcular Memoria IA", self.recalcularMemoriaIA)
         ])
 
         agregarBotonMenu("Ayuda", [
@@ -365,13 +366,13 @@ class Organizador:
             ("I", "Aceptar Sugerencia de IA"),
             ("R", "Abrir Editor de Imagen o Video"),
             ("M", "Activar o Desactivar Audio"),
-            ("Ctrl + O", "Seleccionar Carpeta de Origen"),
-            ("Ctrl + D", "Seleccionar Carpeta de Destino"),
-            ("Ctrl + M", "Alternar Modo de Configuración"),
-            ("Ctrl + N", "Crear Nueva Carpeta"),
-            ("Ctrl + H", "Abrir Menú de Herramientas"),
-            ("Ctrl + Z", "Deshacer Último Movimiento"),
-            ("Ctrl + B", "Barra de Búsqueda"),
+            (f"{teclaMulti} + O", "Seleccionar Carpeta de Origen"),
+            (f"{teclaMulti} + D", "Seleccionar Carpeta de Destino"),
+            (f"{teclaMulti} + M", "Alternar Modo de Configuración"),
+            (f"{teclaMulti} + N", "Crear Nueva Carpeta"),
+            (f"{teclaMulti} + H", "Abrir Menú de Herramientas"),
+            (f"{teclaMulti} + Z", "Deshacer Último Movimiento"),
+            (f"{teclaMulti} + B", "Barra de Búsqueda"),
             ("Clic Der. en IA o Carpeta", "Vista Previa de la Carpeta"),
         ]
 
@@ -684,13 +685,13 @@ class Organizador:
 
         registrarAtajo(self.btnAccionIA, ("<Button-3>", "<Button-2>"), self.vistaPreviaSugerencia)
 
-        self.btnRecalcularIA = crearBoton(
-            contenedorPadre = cardIA,
-            texto = "Recalcular Memoria IA",
-            comando = self.recalcularMemoriaIA,
-            colorFondo = COLOR_DANGER_ALT
-        )
-        self.btnRecalcularIA.pack_forget()
+        # self.btnRecalcularIA = crearBoton(
+        #     contenedorPadre = cardIA,
+        #     texto = "Recalcular Memoria IA",
+        #     comando = self.recalcularMemoriaIA,
+        #     colorFondo = COLOR_DANGER_ALT
+        # )
+        # self.btnRecalcularIA.pack_forget()
 
         # Separador
         Frame(panelDerecho, bg = COLOR_SURFACE, height = 2).pack(fill = 'x', padx = 5, pady = 5)
@@ -873,7 +874,7 @@ class Organizador:
             self.btnModoRostros.colorBase = COLOR_BTN_INACTIVE
             self.btnModoRostros.config(bg = COLOR_BTN_INACTIVE, fg = COLOR_TEXT_SEC, activebackground = COLOR_BTN_INACTIVE, activeforeground = COLOR_TEXT_SEC)
             self.lblTituloMotor.config(text = "METADATOS DE FECHA")
-            self.btnRecalcularIA.pack_forget()
+            #self.btnRecalcularIA.pack_forget()
 
             self.barraCarga.stop()
             self.barraCarga.config(mode = "determinate")
@@ -1124,7 +1125,9 @@ class Organizador:
         centrarVentana(vistaPrevia)
 
     def recalcularMemoriaIA(self):
-        if not self.ia: return
+        if not self.ia:
+            mostrarDialogo(self.ventana, "Sin Memoria de IA", "Seleccione una Carpeta Destino primero", "info")
+            return
 
         if mostrarDialogo(self.ventana, "Recalcular Memoria", "¿Deseas borrar la memoria actual y recalcular todas las referencias desde cero?", "pregunta"):
             if os.path.exists(self.ia.archivoCache):
@@ -1395,7 +1398,10 @@ class Organizador:
             )
             self.lblContador.config(text = f"{self.indiceActual + 1} / {len(self.lista)}")
             self.lblNombreArchivo.config(text = f"{nombreArchivo} (descargando...)")
-            self.ventana.after(2000, self.mostrarContenido)
+            self.ventana.after(
+                2000,
+                lambda: self.mostrarContenido if jobID == self.currentJobID else None
+            )
             return
 
         registrarAtajo(self.ventana, ('<r>', '<R>'), atajoRecorte)
@@ -1515,7 +1521,17 @@ class Organizador:
             self.sugerenciaIA.set("Analizando...")
 
             def iniciarAnalisisDelay():
-                time.sleep(0.15 if self.modoClasificacion == "fechas" else 0.3)
+                if esVideoActual and self.modoClasificacion != "fechas":
+                    # Espera breve para que MoviePy termine de extraer el audio sin saturar disco/CPU
+                    esperaMax = 1.5
+                    inicioEspera = time.time()
+                    while not self.audioListo and (time.time() - inicioEspera) < esperaMax:
+                        if jobID != self.currentJobID:
+                            return
+                        time.sleep(0.1)
+                else:
+                    time.sleep(0.15 if self.modoClasificacion == "fechas" else 0.3)
+
                 if jobID == self.currentJobID:
                     threading.Thread(
                         target = self.predecirActual,
@@ -1821,7 +1837,7 @@ class Organizador:
                         else:
                             nombreCarpeta = resultado.split(" (")[0]
                             if nombreCarpeta in self.carpetasDestino:
-                                self.btnRecalcularIA.pack(fill = 'x', pady = 5)
+                                #self.btnRecalcularIA.pack(fill = 'x', pady = 5)
                                 self.carpetaSugeridaActual = nombreCarpeta
                                 actualizarTextoBoton(self.btnAccionIA, f"Mover a: {nombreCarpeta}")
                                 self.btnAccionIA.config(command = lambda: self.clasificar(nombreCarpeta))
@@ -2030,16 +2046,12 @@ class Organizador:
 
     def menuHerramientas(self):
         self.ventanaHerramientas = Toplevel(self.ventana)
+        self.ventanaHerramientas.withdraw()
         self.ventanaHerramientas.title("Herramientas Avanzadas")
         self.ventanaHerramientas.transient(self.ventana)
-        self.ventanaHerramientas.grab_set()
-        self.ventanaHerramientas.focus_force()
         self.ventanaHerramientas.configure(bg = COLOR_BG)
         self.ventanaHerramientas.resizable(False, False)
         self.ventanaHerramientas.bind('<Escape>', lambda _e: self.ventanaHerramientas.destroy())
-
-        centrarVentana(self.ventanaHerramientas, 500, 700)
-        estilizarVentana(self.ventanaHerramientas, COLOR_BG, COLOR_BORDER)
 
         # Encabezado
         marcoHeader = Frame(self.ventanaHerramientas, bg = COLOR_BG)
@@ -2050,7 +2062,7 @@ class Organizador:
             text = "Limpieza y Renombrado",
             bg = COLOR_BG,
             fg = COLOR_TEXT,
-            font = FONT_LABELS
+            font = FONT_TITLE
         ).pack(anchor = "w")
 
         Label(
@@ -2140,17 +2152,8 @@ class Organizador:
                 threading.Thread(target = trabajador, daemon = True).start()
 
         # Mensaje si no hay carpetas cargadas
-        if not self.carpetaOrigen and not self.carpetaDestino:
-            marcoVacio = Frame(self.ventanaHerramientas, bg = COLOR_CARD, padx = 20, pady = 30)
-            marcoVacio.pack(fill = "both", expand = True, padx = 20, pady = 10)
-            Label(
-                marcoVacio,
-                text = "Selecciona primero una carpeta de Origen o Destino\npara habilitar las herramientas.",
-                bg = COLOR_CARD,
-                fg = COLOR_TEXT_MUTED,
-                font = FONT_MAIN,
-                justify = "center"
-            ).pack(expand = True)
+        if not self.carpetaDestino:
+            mostrarDialogo(self.ventana, "Sin Carpeta Destino", "Selecciona una Carpeta Destino para habilitar las herramientas", "info")
             return
 
         # Tarjeta de acciones rápidas
@@ -2186,8 +2189,8 @@ class Organizador:
             )
             btnTodas.pack(fill = "x", padx = 4, pady = 3)
 
-            # Tarjeta de seleccion específica
-            marcoSeleccion = Frame(self.ventanaHerramientas, bg = COLOR_CARD, padx = 12, pady = 12)
+            # Tarjeta de selección específica
+            marcoSeleccion = Frame(self.ventanaHerramientas, bg = COLOR_CARD, padx = 12, pady = 10)
             marcoSeleccion.pack(fill = "both", expand = True, padx = 20, pady = (0, 4))
 
             Label(
@@ -2196,18 +2199,51 @@ class Organizador:
                 bg = COLOR_CARD,
                 fg = COLOR_TEXT_SEC,
                 font = FONT_BOLD
-            ).pack(anchor = "w", pady = (2, 0))
+            ).pack(anchor = "w", pady = (0, 2))
 
             Label(
                 marcoSeleccion,
-                text = "Da doble click sobre la carpeta que quieres seleccionar.",
-                bg = COLOR_BG,
+                text = f"Doble clic para procesar una, o {teclaMulti}/Shift + clic para varias.",
+                bg = COLOR_CARD,
                 fg = COLOR_TEXT_SEC,
                 font = FONT_MAIN
-            ).pack(anchor = "w", pady = (2, 0))
+            ).pack(anchor = "w", pady = (0, 6))
 
             # BUSCADOR
             todasLasCarpetas = sorted(self.carpetasDestino.keys())
+
+            def actualizarBotonSeleccion(_evento = None):
+                cantidad = len(listaCarpetas.selection())
+                if cantidad >= 2:
+                    btnProcesar.colorBase = COLOR_ACCENT
+                    btnProcesar.config(
+                        text = f"Procesar {cantidad} carpetas",
+                        state = "normal",
+                        bg = COLOR_ACCENT,
+                        fg = COLOR_TEXT,
+                        activebackground = COLOR_ACCENT,
+                        activeforeground = COLOR_TEXT
+                    )
+                elif cantidad == 1:
+                    btnProcesar.colorBase = COLOR_ACCENT
+                    btnProcesar.config(
+                        text = "Procesar carpeta seleccionada",
+                        state = "normal",
+                        bg = COLOR_ACCENT,
+                        fg = COLOR_TEXT,
+                        activebackground = COLOR_ACCENT,
+                        activeforeground = COLOR_TEXT
+                    )
+                else:
+                    btnProcesar.colorBase = COLOR_BTN_INACTIVE
+                    btnProcesar.config(
+                        text = "Procesar Selección",
+                        state = "disabled",
+                        bg = COLOR_BTN_INACTIVE,
+                        fg = COLOR_TEXT_MUTED,
+                        activebackground = COLOR_BTN_INACTIVE,
+                        activeforeground = COLOR_TEXT_MUTED
+                    )
 
             def filtrarLista(textoBusqueda = ""):
                 listaCarpetas.delete(*listaCarpetas.get_children())
@@ -2215,6 +2251,7 @@ class Organizador:
                 for nombreCarpeta in todasLasCarpetas:
                     if busquedaLimpia in normalizarTexto(nombreCarpeta):
                         listaCarpetas.insert("", END, text = nombreCarpeta, values = (nombreCarpeta,))
+                actualizarBotonSeleccion()
 
             self.entradaBusquedaHerramientas = crearBarraBusqueda(
                 contenedorPadre = marcoSeleccion,
@@ -2225,44 +2262,86 @@ class Organizador:
                 margenY = (0, 8)
             )
 
+            def procesarDobleClic(evento):
+                itemId = listaCarpetas.identify_row(evento.y)
+                if not itemId:
+                    return
+                nombreCarpeta = listaCarpetas.item(itemId, "values")[0]
+                correrProceso(self.carpetasDestino[nombreCarpeta])
+
+            def procesarSeleccionMultiple():
+                seleccion = listaCarpetas.selection()
+                if not seleccion:
+                    mostrarDialogo(
+                        self.ventanaHerramientas,
+                        "Atención",
+                        "Selecciona al menos una carpeta de la lista.",
+                        "info"
+                    )
+                    return
+
+                rutasSeleccionadas = [
+                    self.carpetasDestino[listaCarpetas.item(item, "values")[0]]
+                    for item in seleccion
+                ]
+                correrProceso(rutasSeleccionadas)
+
+            # Botón fijado abajo antes de la lista para que no se oculte
+            btnProcesar = crearBoton(
+                marcoSeleccion,
+                "Procesar Selección",
+                procesarSeleccionMultiple,
+                colorFondo = COLOR_BTN_INACTIVE,
+                relleno = (12, 8),
+                empaquetar = False
+            )
+            btnProcesar.config(state = "disabled")
+            btnProcesar.pack(side = "bottom", fill = "x", padx = 4, pady = (8, 0))
+
+            filasVisibles = 10
             marcoLista = Frame(marcoSeleccion, bg = COLOR_SIDEBAR, padx = 2, pady = 2)
-            marcoLista.pack(fill = "both", expand = True, padx = 4)
+            marcoLista.pack(fill = "x", padx = 4)
 
             listaCarpetas = ttk.Treeview(
                 marcoLista,
                 show = "tree",
-                selectmode = "browse",
+                selectmode = "extended",
                 style = "Lista.Treeview",
+                height = 10,
                 cursor = self.cursor
             )
-            barraScroll = ScrollAuto(marcoLista, orient = "vertical", command = listaCarpetas.yview, style = "Vertical.TScrollbar", widgetHermano = listaCarpetas)
+            barraScroll = ScrollAuto(marcoLista, orient = "vertical", command = listaCarpetas.yview,
+                                     style = "Vertical.TScrollbar", widgetHermano = listaCarpetas)
             barraScroll.pack(side = "right", fill = "y")
             listaCarpetas.configure(yscrollcommand = barraScroll.set)
             listaCarpetas.pack(side = "left", fill = "both", expand = True)
 
-            for carpeta in sorted(self.carpetasDestino.keys()):
+            for carpeta in todasLasCarpetas:
                 listaCarpetas.insert("", END, text = carpeta, values = (carpeta,))
 
-            def procesarSeleccion(_event = None):
-                seleccion = listaCarpetas.selection()
-                if seleccion:
-                    nombreCarpeta = listaCarpetas.item(seleccion[0], "values")[0]
-                    correrProceso(self.carpetasDestino[nombreCarpeta])
-                else:
-                    mostrarDialogo(self.ventanaHerramientas, "Atención", "Selecciona una carpeta de la lista.", "info")
+            itemsLista = listaCarpetas.get_children()
+            if itemsLista:
+                self.ventanaHerramientas.update_idletasks()
+                cajaFila = listaCarpetas.bbox(itemsLista[0])
+                if isinstance(cajaFila, tuple) and len(cajaFila) == 4:
+                    margenInterno = int(cajaFila[1])
+                    altoFilaReal = int(cajaFila[3])
+                    altoExactoLista = (filasVisibles * altoFilaReal) + (margenInterno * 2) + 4
+                    marcoLista.configure(height = altoExactoLista)
+                    marcoLista.pack_propagate(False)
 
-            listaCarpetas.bind("<Double-Button-1>", procesarSeleccion)
-            registrarAtajo(self.ventanaHerramientas, (f'<{teclaMod}-b>', f'<{teclaMod}-B>'), lambda: self.enfocarBarraBusqueda(), ignorarInputs = False)
-            registrarAtajo(self.entradaBusquedaHerramientas, "<Escape>", lambda: quitarFocoBusqueda, ignorarInputs = False)
+            listaCarpetas.bind("<Double-Button-1>", procesarDobleClic)
+            listaCarpetas.bind("<<TreeviewSelect>>", actualizarBotonSeleccion)
+            registrarAtajo(self.ventanaHerramientas, (f'<{teclaMod}-b>', f'<{teclaMod}-B>'), self.enfocarBarraBusqueda, ignorarInputs = False)
+            registrarAtajo(self.entradaBusquedaHerramientas, "<Escape>", quitarFocoBusqueda, ignorarInputs = False)
 
-            btnProcesar = crearBoton(
-                marcoSeleccion,
-                "Procesar Selección",
-                procesarSeleccion,
-                colorFondo = COLOR_ACCENT,
-                relleno = (12, 8)
-            )
-            btnProcesar.pack(fill = "x", padx = 4, pady = (10, 0))
+        self.ventanaHerramientas.update_idletasks()
+        altoNecesario = self.ventanaHerramientas.winfo_reqheight()
+        centrarVentana(self.ventanaHerramientas, 500, altoNecesario)
+        estilizarVentana(self.ventanaHerramientas, COLOR_BG, COLOR_BORDER)
+        self.ventanaHerramientas.deiconify()
+        self.ventanaHerramientas.grab_set()
+        self.ventanaHerramientas.focus_force()
 
     def deshacerUltimoMovimiento(self):
         if not self.historialMovimientos:
@@ -2327,28 +2406,45 @@ class Organizador:
         self.videoPausado = False
         self.audioListo = False
         self.tiempoBaseVideo = 0.0
-        self.tiempoInicioReloj = time.perf_counter()
         self.ultimoFrameMostrado = -1
 
         self.detenerAudio.clear()
-        self.archivoAudioTemp = os.path.join(tempfile.gettempdir(), f"temp_audio_{uuid.uuid4().hex}.mp3")
+        self.archivoAudioTemp = os.path.join(tempfile.gettempdir(), f"temp_audio_{uuid.uuid4().hex}.wav")
 
         self.crearControlesVideo()
+
+        # Muestra el primer fotograma antes de arrancar el reloj para evitar saltos iniciales
+        exitoInicial, frameInicial = self.capVideoActual.read()
+        if exitoInicial:
+            self.ultimoFrameMostrado = 0
+            frameRedim = cv2.resize(frameInicial, (anchoDestino, altoDestino), interpolation = cv2.INTER_LINEAR)
+            frameRgb: Any = cv2.cvtColor(frameRedim, cv2.COLOR_BGR2RGB)
+            fotoInicial = ImageTk.PhotoImage(Image.fromarray(frameRgb))
+            self.etiquetaElemento.config(image = fotoInicial, text = "", compound = "none")
+            self.etiquetaElemento.image = fotoInicial
+
+        self.tiempoInicioReloj = time.perf_counter()
 
         rutaAudioLocal = self.archivoAudioTemp
 
         def hiloAudio():
             clipLocal = None
             try:
-                if self.detenerAudio.is_set(): return
+                if self.detenerAudio.is_set():
+                    return
 
                 clipLocal = VideoFileClip(rutaVideo)
                 self.clipMoviePy = clipLocal
 
-                if self.detenerAudio.is_set(): return
+                if self.detenerAudio.is_set():
+                    return
 
                 if clipLocal.audio and rutaAudioLocal:
-                    clipLocal.audio.write_audiofile(rutaAudioLocal, logger = None)
+                    clipLocal.audio.write_audiofile(
+                        rutaAudioLocal,
+                        codec = "pcm_s16le",
+                        logger = None
+                    )
 
                     if getattr(clipLocal, "audio", None):
                         clipLocal.audio.close()
@@ -2381,6 +2477,8 @@ class Organizador:
 
         threading.Thread(target = hiloAudio, daemon = True).start()
 
+        intervaloMs = max(10, int(1000 / self.fpsVideo))
+
         def actualizarFrame():
             if not self.reproduciendoInline or not self.capVideoActual:
                 return
@@ -2398,16 +2496,21 @@ class Organizador:
             frameObjetivo = int(tiempoActual * self.fpsVideo)
 
             if frameObjetivo != self.ultimoFrameMostrado:
-                with silenciarSalidaC():
-                    if frameObjetivo > self.ultimoFrameMostrado + 1:
-                        self.capVideoActual.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
-                    exito, frame = self.capVideoActual.read()
+                saltoFrames = frameObjetivo - self.ultimoFrameMostrado
+
+                if 1 < saltoFrames <= 30:
+                    for _ in range(saltoFrames - 1):
+                        self.capVideoActual.grab()
+                elif saltoFrames > 30 or saltoFrames < 0:
+                    self.capVideoActual.set(cv2.CAP_PROP_POS_FRAMES, frameObjetivo)
+
+                exito, frame = self.capVideoActual.read()
 
                 if exito:
                     self.ultimoFrameMostrado = frameObjetivo
-                    frameRedim = cv2.resize(frame, (anchoDestino, altoDestino), interpolation = cv2.INTER_LINEAR)
-                    frameRgb: Any = cv2.cvtColor(frameRedim, cv2.COLOR_BGR2RGB)
-                    foto = ImageTk.PhotoImage(Image.fromarray(frameRgb))
+                    fRedim = cv2.resize(frame, (anchoDestino, altoDestino), interpolation = cv2.INTER_LINEAR)
+                    fRgb: Any = cv2.cvtColor(fRedim, cv2.COLOR_BGR2RGB)
+                    foto = ImageTk.PhotoImage(Image.fromarray(fRgb))
 
                     self.etiquetaElemento.config(image = foto, text = "", compound = "none")
                     self.etiquetaElemento.image = foto
@@ -2416,11 +2519,12 @@ class Organizador:
                 self.barraProgresoVideo.set(tiempoActual)
             if self.lblTiempoVideo:
                 self.lblTiempoVideo.config(
-                    text = f"{formatearTiempo(tiempoActual)} / {formatearTiempo(self.duracionVideo)}")
+                    text = f"{formatearTiempo(tiempoActual)} / {formatearTiempo(self.duracionVideo)}"
+                )
 
-            self.idAfterReproduccion = self.ventana.after(15, actualizarFrame)
+            self.idAfterReproduccion = self.ventana.after(intervaloMs, actualizarFrame)
 
-        actualizarFrame()
+        self.idAfterReproduccion = self.ventana.after(intervaloMs, actualizarFrame)
 
     def detenerReproduccionInline(self):
         self.reproduciendoInline = False

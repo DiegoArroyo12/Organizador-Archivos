@@ -1,65 +1,113 @@
-# Clasificador Facial
-Organizador de fotos por reconocimiento facial con Python 3.10
+# Organizador de Archivos
 
-**Dependencias:**
+Aplicación de escritorio desarrollada en Python y Tkinter para visualizar, clasificar, editar y limpiar colecciones de imágenes y videos de forma ágil, integrando reconocimiento facial con IA y herramientas de mantenimiento de carpetas.
 
-```
-pip install deepface tf-keras opencv-python pillow
-```
+![Pantalla Principal](capturas/principal.png)
 
-### Ajustes que puedes hacer:
-- `threshold = 0.6` (Baja este valor si es muy estricto a 0.4 - 0.5), sube si es muy permisivo (0.7 - 0.8).
-- Cambiar el modelo: se ocupa el modelo `VGG-Face` que es el más preciso, pero puedes optar por estas otras opciones:
-- `Facenet` - Más rápido
-- `OpenFace` - Balance entre velocidad y precisión
-- `DeepFace` - Modelo original
+---
 
+## Características Principales
 
-### Cómo funcionan los videos
-El parámetro `sample_rate=30` significa que analiza 1 de cada 30 fotogramas. Puedes ajustarlo: 
+* **Clasificación por Rostros (IA):** Detecta y reconoce rostros en imágenes y videos mediante DeepFace (`ArcFace` y detector `retinaface`), sugiriendo la carpeta destino con porcentaje de confianza.
+* **Caché y Reentrenamiento:** Guarda los embeddings en caché local para arranques rápidos y permite reentrenar carpetas específicas seleccionando manualmente imágenes de referencia desde la vista previa.
+* **Clasificación por Fechas:** Modo alternativo para organizar archivos cronológicamente, intercambiable con un atajo de teclado.
+* **Visor Multimedia Integrado:** Reproducción directa de imágenes (incluyendo `.heic` de iPhone), animaciones (`.gif`, `.webp`), videos con audio sincronizado y vista identificadora para documentos (`.pdf`, `.xlsx`, `.csv`, etc.).
+* **Editor de Imágenes y Videos:** Permite recortar y aplicar cambios directamente sobre el archivo actual sin salir de la aplicación.
+* **Herramientas Avanzadas (Limpieza y Renombrado):** Elimina archivos 100% duplicados mediante comparación por hash y renombra secuencialmente los archivos con el nombre de su carpeta (en la carpeta origen, en una o varias subcarpetas seleccionadas, o de forma masiva).
+* **Historial de Movimientos:** Permite deshacer movimientos recientes de forma segura.
+* **Interfaz Oscura Multiplataforma:** Compatible con Windows y macOS, con barra de menú, diálogos personalizados, barra de búsqueda rápida y manejo automático de archivos sincronizados en la nube (iCloud Drive).
 
-- Valor bajo (5 - 10): Más análisis pero más lento
-- Valor alto (50+): Más rápido pero menos preciso
+---
 
-Si quieres cambiar la precisión, modifica esta línea:
-```
-file_encodings = self.extract_faces_from_video(file_path, sample_rate=15)  # Analiza más fotogramas
-```
+## Requisitos e Instalación
 
-# Renombramiento
-Programa que dada una carpeta, toma las imágenes y videos de este y borra los duplicados, después, renombra todos los elementos con el nombre de la carpeta en la que se encuentra y concatena con un contador.
+Requiere **Python 3.10** o superior.
 
-La forma en la que borra los archivos duplicados es con un "hash". Un hash es como una huella digital única para cada archivo. Si dos archivos tienen la misma huella digital, son 100% idénticos, sin importar cómo se llamen.
-
-### Instrucciones de uso
-
-1. Abre una terminal o símbolo del sistema, navega a donde guardaste el archivo y escribe:
-
-```
-python Renombramiento.py
-```
-2. Usa la interfaz:
-    - Haz clic en "Seleccionar..." y elige la carpeta que quieres organizar.
-    - Verás la ruta en la pantalla.
-    Haz clic en "Iniciar Proceso". Te pedirá una confirmación final, ya que borrar archivos es una acción permanente.
-    - El cuadro de texto inferior te mostrará exactamente qué archivos se borran y cómo progresa el renombrado.
-
-***Advertencia: Este script elimina archivos permanentemente.***
-
-### Consideraciones
-- Rendimiento: Calcular la huella digital de archivos muy grandes (como películas) tardará mucho más que con las fotos. Si procesas una carpeta con 50GB de videos, tomará un buen rato. El programa no estará colgado, estará trabajando en leer y calcular el hash de cada uno.
-
-- Definición de "duplicado": El script solo encontrará copias 100% idénticas. No encontrará:
-    - El mismo video pero re-codificado (ej. uno en `.mov` y otro en `.mp4`).
-    - El mismo video pero con una calidad diferente (ej. uno en 1080p y otro en 4K).
-    - Videos que son casi idénticos (ej. uno con 2 segundos extra al final).
-
-# Clasificador Manual
-Progama para visualizar y ordenar imágenes y videos de una carpeta seleccionada a un grupo de carpetas.
-
-```
-pip install pygame moviepy
+1. Clona el repositorio:
+```bash
+git clone [https://github.com/DiegoArroyo12/Organizador-Archivos](https://github.com/DiegoArroyo12/Organizador-Archivos)
+cd Organizador-Archivos
 ```
 
-# Archivos .heic de iPhone
-pip install pillow-heif
+2. Crea y activa un entorno virtual (recomendado):
+```bash
+python -m venv venv
+
+# Windows:
+venv\Scripts\activate
+
+# macOS / Linux:
+source venv/bin/activate
+```
+
+3. Instala las dependencias:
+```bash
+pip install deepface tf-keras opencv-python pillow pillow-heif pygame moviepy numpy
+```
+
+4. Ejecuta la aplicación:
+```bash
+python OrganizadorArchivos.py
+```
+
+> **Nota de primer inicio:** La primera vez que se active el reconocimiento facial, DeepFace descargará automáticamente los pesos de los modelos (`ArcFace` y `retinaface`). Este paso requiere conexión a internet y solo ocurre una vez.
+
+---
+
+## Uso Básico
+
+1. Desde el menú **Archivo** (o con `Ctrl/Cmd + O` y `Ctrl/Cmd + D`), selecciona la **Carpeta Origen** (archivos por ordenar) y la **Carpeta Destino** (donde residen tus subcarpetas clasificadas).
+2. Al activar el modo **Rostros**, el motor de IA escaneará hasta 5 referencias por subcarpeta y generará un archivo de caché para evitar recalcular en futuras sesiones.
+3. Navega entre tus archivos, acepta la sugerencia de la IA o elige manualmente la carpeta destino.
+4. Haz clic derecho sobre una carpeta destino (o sobre la tarjeta de IA) para abrir su **Vista Previa** y actualizar sus referencias faciales si es necesario.
+5. Abre **Herramientas Avanzadas** (`Ctrl/Cmd + H`) cuando necesites eliminar duplicados exactos y renombrar secuencialmente una, varias o todas las carpetas.
+
+---
+
+## Atajos de Teclado
+
+*(En macOS, sustituye `Ctrl` por `Cmd`)*
+
+| Atajo | Acción |
+|:----:| :--- |
+| `Escape` | Cancelar edición o cerrar ventana |
+| `Enter` | Aplicar cambios o confirmar diálogo |
+| `Espacio` | Reproducir o pausar video |
+| `Suprimir` | Eliminar archivo actual |
+| `Izq` / `Der` | Cambiar entre archivos |
+| `I` | Aceptar sugerencia de IA |
+| `R` | Abrir editor de imagen o video |
+| `M` | Activar o desactivar audio |
+| `Ctrl + O` | Seleccionar carpeta de origen |
+| `Ctrl + D` | Seleccionar carpeta de destino |
+| `Ctrl + M` | Alternar modo de clasificación (Rostros / Fechas) |
+| `Ctrl + N` | Crear nueva carpeta |
+| `Ctrl + H` | Abrir menú de herramientas avanzadas |
+| `Ctrl + Z` | Deshacer último movimiento |
+| `Ctrl + B` | Enfocar barra de búsqueda |
+| `Clic derecho` en IA o carpeta | Abrir vista previa de la carpeta |
+
+![Menú de Atajos](capturas/atajos.png)
+
+---
+
+## Ajustes de Reconocimiento Facial
+
+Los parámetros del motor de IA se encuentran en `LogicaFacial.py` dentro de la clase `Rostros`:
+
+* `self.nombreModelo = "ArcFace"`: Modelo de embeddings faciales (puede cambiarse por otras opciones de DeepFace como `VGG-Face` o `Facenet`).
+* `self.detector = "retinaface"`: Backend encargado de detectar los rostros.
+* `self.umbral = 0.65`: Distancia coseno máxima para aceptar una coincidencia. Baja este valor (ej. `0.50`) para hacerlo más estricto o súbelo (ej. `0.75`) para hacerlo más permisivo.
+* `self.umbralConfianza = 0.85`: Confianza mínima requerida al aprender nuevas imágenes de referencia.
+* `self.limiteReferencias = 5`: Cantidad máxima de embeddings almacenados por carpeta.
+
+---
+
+## Consideraciones sobre Limpieza y Duplicados
+
+* **Eliminación permanente:** La herramienta de limpieza por hash elimina los archivos duplicados de forma definitiva del disco.
+* **Definición de duplicado:** El cálculo por hash solo detecta copias 100% idénticas a nivel de bytes. No detectará como duplicados:
+  * El mismo video en formatos distintos (ej. `.mov` vs `.mp4`).
+  * El mismo archivo con distinta resolución o compresión (ej. 1080p vs 4K).
+  * Videos recortados o con diferencias mínimas de duración.
+* **Rendimiento:** Calcular hashes en carpetas con varios gigabytes de video puede tomar algunos minutos; el avance se muestra en tiempo real en la barra inferior de Herramientas Avanzadas.
