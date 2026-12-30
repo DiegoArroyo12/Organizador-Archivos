@@ -8,10 +8,11 @@ import platform
 import re
 import math
 import gc
-from contextlib import contextmanager
-
 import sys
+import logging
+from logging.handlers import RotatingFileHandler
 from PIL import Image, ImageTk
+from contextlib import contextmanager
 from tkinter import Button, END, Entry, Frame, StringVar, ttk, Toplevel, Label, Text
 from tkinter import font as tkFont
 from typing import Literal
@@ -67,7 +68,7 @@ iconos = {
     "play" : "iconos/play.png",
     "pausa" : "iconos/pausa.png",
     "activarAudio" : "iconos/activarAudio.png",
-    "silenciarAudio" : "iconos/silenciarAudio.png",
+    "desactivarAudio" : "iconos/silenciarAudio.png",
     "pdf" : "iconos/pdf.png",
     "txt" : "iconos/txt.png",
     "excel" : "iconos/excel.png",
@@ -81,7 +82,8 @@ iconos = {
     "recortar" : "iconos/recortarIcono.png",
     "rotar" : "iconos/rotar.png",
     "guardar" : 'iconos/guardar.png',
-    "cerrar": "iconos/cerrar.png"
+    "cerrar" : "iconos/cerrar.png",
+    "cambio" : "iconos/cambio.png"
 }
 
 def hexAColorWin(colorHex: str) -> int:
@@ -251,23 +253,84 @@ def obtenerVersionApp() -> str:
         log("Helpers", f"No se pudo cargar el version: {error}")
         return "0.0.0"
 
-def log(fuenteLog: str, mensaje: str):
-    try:
-        print(f"{fuenteLog} - {mensaje}")
-    except Exception as e:
-        print(f"{fuenteLog} - Error en el log {e}")
+def obtenerRutaLog() -> str:
+    rutaBase = os.getenv("LOCALAPPDATA") or os.path.expanduser("~")
+    rutaCarpeta = os.path.join(rutaBase, "OrganizadorArchivos")
+    os.makedirs(rutaCarpeta, exist_ok = True)
+    return os.path.join(rutaCarpeta, "app.log")
+
+def configurarLogger() -> logging.Logger:
+    logger = logging.getLogger("OrganizadorArchivos")
+    if logger.handlers:
+        return logger
+
+    logger.setLevel(logging.INFO)
+    formato = logging.Formatter(
+        "%(asctime)s | %(message)s",
+        datefmt = "%Y-%m-%d %H:%M:%S"
+    )
+
+    # Limita el archivo a 2 MB y conserva 1 respaldo anterior
+    manejadorArchivo = RotatingFileHandler(
+        obtenerRutaLog(),
+        maxBytes = 2 * 1024 * 1024,
+        backupCount = 1,
+        encoding = "utf-8"
+    )
+    manejadorArchivo.setFormatter(formato)
+    logger.addHandler(manejadorArchivo)
+    return logger
+
+loggerApp = configurarLogger()
+
+def instalarCapturaErrores():
+    def capturarExcepcion(tipo, valor, traza):
+        loggerApp.error("Error no controlado", exc_info = (tipo, valor, traza))
+
+    def capturarExcepcionHilo(args):
+        loggerApp.error(
+            f"Error en hilo {args.thread.name}",
+            exc_info = (args.exc_type, args.exc_value, args.exc_traceback)
+        )
+
+    sys.excepthook = capturarExcepcion
+    threading.excepthook = capturarExcepcionHilo
+
+def log(origen: str, mensaje: str):
+    linea = f"[{origen}] {mensaje}"
+    loggerApp.info(linea)
+
+    # Solo imprime en consola si existe (modo desarrollo)
+    if sys.stdout is not None:
+        print(linea)
 
 @contextmanager
 def silenciarSalidaC():
-    with bloqueoStderr:
-        stderrOriginal = os.dup(2)
-        try:
-            with open(os.devnull, "w") as nulo:
-                os.dup2(nulo.fileno(), 2)
-                yield
-        finally:
-            os.dup2(stderrOriginal, 2)
-            os.close(stderrOriginal)
+    if sys.stderr is None or sys.stdout is None:
+        yield
+        return
+
+    try:
+        fdSalida = sys.stdout.fileno()
+        fdError = sys.stderr.fileno()
+        copiaSalida = os.dup(fdSalida)
+        copiaError = os.dup(fdError)
+    except Exception as error:
+        log("Helpers", f"Error al silenciar salida: {error}")
+        yield
+        return
+
+    try:
+        with open(os.devnull, "w") as nulo:
+            os.dup2(nulo.fileno(), fdSalida)
+            os.dup2(nulo.fileno(), fdError)
+            yield
+    finally:
+        os.dup2(copiaSalida, fdSalida)
+        os.dup2(copiaError, fdError)
+        os.close(copiaSalida)
+        os.close(copiaError)
+
 
 def limpiarBasuraSistema(rutaCarpeta: str, recursivo: bool = True) -> int:
     eliminados = 0

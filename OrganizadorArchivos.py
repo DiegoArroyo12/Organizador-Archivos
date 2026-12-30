@@ -84,6 +84,10 @@ def limpiarArchivosTempAntiguos():
 class Organizador:
     def __init__(self):
         self.ventana = Tk()
+        self.ventana.report_callback_exception = lambda tipo, valor, traza: loggerApp.error(
+            "Error en interfaz",
+            exc_info = (tipo, valor, traza)
+        )
         self.iconoApp = configurarIconoGlobal(self.ventana, iconos["app"])
         self.crearBarraMenu()
         self.ventana.update_idletasks()
@@ -176,7 +180,7 @@ class Organizador:
         self.iconoPlay = cargarIcono(iconos["play"], (20, 20))
         self.iconoPausa = cargarIcono(iconos["pausa"], (20, 20))
         self.iconoActivarAudio = cargarIcono(iconos["activarAudio"], (20, 20))
-        self.iconoSilenciarAudio = cargarIcono(iconos["silenciarAudio"], (20, 20))
+        self.iconoSilenciarAudio = cargarIcono(iconos["desactivarAudio"], (20, 20))
         self.iconoPDF = cargarIcono(iconos["pdf"], (120, 120))
         self.iconoTXT = cargarIcono(iconos["txt"], (120, 120))
         self.iconoExcel = cargarIcono(iconos["excel"], (120, 120))
@@ -2655,4 +2659,5 @@ class Organizador:
 
 
 if __name__ == "__main__":
+    instalarCapturaErrores()
     Organizador()

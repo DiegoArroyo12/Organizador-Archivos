@@ -1,11 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs
 
 datas = [
     ('iconos', 'iconos'),
     ('version.txt', '.'),
 ]
-binaries = []
+
+binaries = collect_dynamic_libs('cv2')
 hiddenimports = ['PIL._tkinter_finder']
 tmp_ret = collect_all('deepface')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
@@ -93,7 +94,7 @@ exe = EXE(
     debug = False,
     bootloader_ignore_signals = False,
     strip = False,
-    upx = True,
+    upx = False,
     console = False,
     icon = ['iconos\\app.ico'],
     version = infoVersion,
@@ -103,8 +104,8 @@ coll = COLLECT(
     exe,
     a.binaries,
     a.datas,
-    strip=False,
-    upx=True,
-    upx_exclude=[],
-    name='OrganizadorArchivos',
+    strip = False,
+    upx = False,
+    upx_exclude = [],
+    name = 'OrganizadorArchivos',
 )
