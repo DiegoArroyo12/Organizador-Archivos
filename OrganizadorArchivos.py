@@ -84,7 +84,7 @@ def limpiarArchivosTempAntiguos():
 class Organizador:
     def __init__(self):
         self.ventana = Tk()
-        self.iconoApp = configurarIconoGlobal(self.ventana, "iconos/app.jpeg")
+        self.iconoApp = configurarIconoGlobal(self.ventana, "iconos/app.ico")
         self.crearBarraMenu()
         self.ventana.update_idletasks()
 

@@ -9,6 +9,8 @@ import re
 import math
 import gc
 from contextlib import contextmanager
+
+import sys
 from PIL import Image, ImageTk
 from tkinter import Button, END, Entry, Frame, StringVar, ttk, Toplevel, Label, Text
 from tkinter import font as tkFont
@@ -187,26 +189,34 @@ def obtenerDireccionScroll(evento):
         return -1 if evento.delta > 0 else 1
     return int(-1 * (evento.delta / 120))
 
+def obtenerRutaRecurso(rutaRelativa: str) -> str:
+    rutaBase = getattr(sys, "_MEIPASS", os.path.abspath("."))
+    return os.path.join(rutaBase, rutaRelativa)
+
 def configurarIconoGlobal(ventana, rutaIcono: str):
     if platform.system() == "Windows":
         try:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("organizador.archivos.app.1.0")
         except Exception as error:
             log("Helpers", f"No se pudo estilizar la ventana: {error}")
-            pass
 
-    if not os.path.exists(rutaIcono):
+    rutaResuelta = rutaIcono if os.path.isabs(rutaIcono) else obtenerRutaRecurso(rutaIcono)
+
+    if not os.path.exists(rutaResuelta):
+        log("Helpers", f"No se encontró el icono en: {rutaResuelta}")
         return None
 
     try:
-        imagenIcono = Image.open(rutaIcono)
-        iconoTk = ImageTk.PhotoImage(imagenIcono)
-        # True aplica el icono a la ventana principal y a todos los Toplevel y popups
+        with Image.open(rutaResuelta) as imagenIcono:
+            iconoTk = ImageTk.PhotoImage(imagenIcono.copy())
+
+        # Aplica el icono a la ventana principal y a todos los Toplevel y popups
         ventana.iconphoto(True, iconoTk)
         return iconoTk
     except Exception as error:
         log("Helpers", f"No se pudo cargar el icono: {error}")
         return None
+
 
 def log(fuenteLog: str, mensaje: str):
     try:
@@ -298,14 +308,21 @@ def moverArchivoSeguro(origen: str, destino: str, reintentos: int = 8, espera: f
     raise ultimoError
 
 def cargarIcono(ruta: str, tamano: tuple[int, int] = (16, 16)) -> ImageTk.PhotoImage | None:
-    if os.path.exists(ruta):
-        try:
-            with Image.open(ruta) as img:
-                imagen = img.resize(tamano, Image.Resampling.LANCZOS)
-                return ImageTk.PhotoImage(imagen)
-        except Exception as e:
-            log("Helpers", f"Error cargando icono {ruta}: {e}")
-    return None
+    if not ruta: return None
+
+    rutaResuelta = ruta if os.path.isabs(ruta) else obtenerRutaRecurso(ruta)
+
+    if not os.path.exists(rutaResuelta):
+        log("Helpers", f"No se encontró el icono en: {rutaResuelta}")
+        return None
+
+    try:
+        with Image.open(rutaResuelta) as imagen:
+            imagenRedim = imagen.resize(tamano, Image.Resampling.LANCZOS)
+            return ImageTk.PhotoImage(imagenRedim)
+    except Exception as error:
+        log("Helpers", f"Error al cargar icono: {error}")
+        return None
 
 def normalizarTexto(texto):
     return " ".join(texto.lower().replace("_", " ").replace("-", " ").split())

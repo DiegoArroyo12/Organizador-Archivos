@@ -107,7 +107,7 @@ Los parámetros del motor de IA se encuentran en `LogicaFacial.py` dentro de la 
 
 * **Eliminación permanente:** La herramienta de limpieza por hash elimina los archivos duplicados de forma definitiva del disco.
 * **Definición de duplicado:** El cálculo por hash solo detecta copias 100% idénticas a nivel de bytes. No detectará como duplicados:
-  * El mismo video en formatos distintos (ej. `.mov` vs `.mp4`).
-  * El mismo archivo con distinta resolución o compresión (ej. 1080p vs 4K).
+  * El mismo video en formatos distintos (ej. `.mov` vs. `.mp4`).
+  * El mismo archivo con distinta resolución o compresión (ej. 1080p vs. 4K).
   * Videos recortados o con diferencias mínimas de duración.
 * **Rendimiento:** Calcular hashes en carpetas con varios gigabytes de video puede tomar algunos minutos; el avance se muestra en tiempo real en la barra inferior de Herramientas Avanzadas.

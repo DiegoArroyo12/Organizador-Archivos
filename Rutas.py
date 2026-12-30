@@ -18,7 +18,7 @@ def obtenerRutaCache(directorioDestino):
     os.makedirs(carpetaCache, exist_ok = True)
 
     rutaNormalizada = os.path.abspath(directorioDestino).lower()
-    identificador = hashlib.md5(rutaNormalizada.encode("utf-8")).hexdigest()[:12]
+    identificador = hashlib.md5(str(rutaNormalizada).encode("utf-8")).hexdigest()[:12]
     return os.path.join(carpetaCache, f"embeddings_{identificador}.pkl")
 
 

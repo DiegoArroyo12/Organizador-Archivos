@@ -1,3 +1,7 @@
 __pycache__/
 .vscode
 temp_audio.mp3
+dist
+build
+.build
+salida_instalador
