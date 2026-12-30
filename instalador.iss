@@ -1,5 +1,7 @@
 #define NombreApp "Organizador de Archivos"
-#define VersionApp "1.0.0"
+#define ArchivoVersion FileOpen("version.txt")
+#define VersionApp Trim(FileRead(ArchivoVersion))
+#expr FileClose(ArchivoVersion)
 #define AutorApp "Diego Arroyo Palacios"
 #define EjecutableApp "OrganizadorArchivos.exe"
 #define CarpetaDatosLocal "OrganizadorArchivos"
@@ -13,7 +15,7 @@ DefaultDirName={autopf}\{#NombreApp}
 DefaultGroupName={#NombreApp}
 DisableProgramGroupPage=yes
 OutputDir=salida_instalador
-OutputBaseFilename=OrganizadorArchivos_Setup_{#VersionApp}
+OutputBaseFilename=OrganizadorArchivos_{#VersionApp}
 SetupIconFile=iconos\app.ico
 UninstallDisplayIcon={app}\{#EjecutableApp}
 Compression=lzma2/ultra64
@@ -25,7 +27,7 @@ PrivilegesRequired=lowest
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Crear un icono en el escritorio"; GroupDescription: "Iconos adicionales:"; Flags: unchecked
+Name: "desktopicon"; Description: "Crear un icono en el escritorio"; GroupDescription: "Iconos Adicionales:"; Flags: unchecked
 
 [Files]
 Source: "dist\OrganizadorArchivos\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

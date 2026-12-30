@@ -13,7 +13,7 @@ from moviepy import VideoFileClip
 from tkinter import Toplevel, Canvas, Frame, Label
 from Helpers import crearBoton, log, COLOR_BG, COLOR_BLACK, COLOR_BORDER, COLOR_CUTTING, COLOR_OUT_SELECTION, \
     COLOR_SELECTION, COLOR_TEXT, COLOR_ACCENT, silenciarSalidaC, FONT_LABELS, COLOR_SURFACE, FONT_BUTTON, \
-    estilizarVentana, mostrarDialogo
+    estilizarVentana, mostrarDialogo, iconos
 
 # Desactivar mensajes de FFmpeg de OpenCV
 os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"
@@ -77,8 +77,8 @@ class EditorImagen:
         self.clipAudio = None
 
         # Iconos
-        self.iconoPlay = cargarIcono("iconos/play.png", (24, 24))
-        self.iconoPausa = cargarIcono("iconos/pausa.png", (24, 24))
+        self.iconoPlay = cargarIcono(iconos["play"], (24, 24))
+        self.iconoPausa = cargarIcono(iconos["pausa"], (24, 24))
 
         self.ventana = Toplevel(ventanaPadre)
         self.ventana.title("Editar Video" if modoVideo else "Recortar Imagen")
@@ -224,7 +224,7 @@ class EditorImagen:
             colorFondo = COLOR_SURFACE,
             colorTexto = COLOR_TEXT,
             fuente = FONT_BUTTON,
-            rutaImagen = "iconos/rotar.png",
+            rutaImagen = iconos["rotar"],
             tamanoImagen = (60, 60),
             relleno = (18, 12),
             empaquetar = False
@@ -238,7 +238,7 @@ class EditorImagen:
             colorFondo = COLOR_ACCENT,
             colorTexto = COLOR_TEXT,
             fuente = FONT_BUTTON,
-            rutaImagen = 'iconos/guardar.png',
+            rutaImagen = iconos["guardar"],
             tamanoImagen = (40, 40),
             relleno = (20, 12),
             estado = 'disabled',
@@ -255,7 +255,7 @@ class EditorImagen:
             texto = '',
             comando = self.alternarReproduccion,
             colorFondo = COLOR_BORDER,
-            rutaImagen = "iconos/play.png",
+            rutaImagen = iconos["play"],
             tamanoImagen = (24, 24),
             relleno = (8, 8),
             expandir = False

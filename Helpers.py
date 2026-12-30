@@ -62,6 +62,28 @@ MESES = {
     9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"
 }
 
+iconos = {
+    "app" : "iconos/app.ico",
+    "play" : "iconos/play.png",
+    "pausa" : "iconos/pausa.png",
+    "activarAudio" : "iconos/activarAudio.png",
+    "silenciarAudio" : "iconos/silenciarAudio.png",
+    "pdf" : "iconos/pdf.png",
+    "txt" : "iconos/txt.png",
+    "excel" : "iconos/excel.png",
+    "carpeta" : "iconos/carpetaIcono.png",
+    "agregar" : "iconos/agregarIcono.png",
+    "herramientas" : "iconos/herramientasIcono.png",
+    "deshacer" : "iconos/deshacer.png",
+    "eliminar" : "iconos/eliminar.png",
+    "anterior" : "iconos/anterior.png",
+    "siguiente" : "iconos/siguiente.png",
+    "recortar" : "iconos/recortarIcono.png",
+    "rotar" : "iconos/rotar.png",
+    "guardar" : 'iconos/guardar.png',
+    "cerrar": "iconos/cerrar.png"
+}
+
 def hexAColorWin(colorHex: str) -> int:
     colorHex = colorHex.lstrip("#")
     r = int(colorHex[0:2], 16)
@@ -196,7 +218,10 @@ def obtenerRutaRecurso(rutaRelativa: str) -> str:
 def configurarIconoGlobal(ventana, rutaIcono: str):
     if platform.system() == "Windows":
         try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("organizador.archivos.app.1.0")
+            versionApp = obtenerVersionApp()
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                f"organizador.archivos.app.{versionApp}"
+            )
         except Exception as error:
             log("Helpers", f"No se pudo estilizar la ventana: {error}")
 
@@ -217,6 +242,14 @@ def configurarIconoGlobal(ventana, rutaIcono: str):
         log("Helpers", f"No se pudo cargar el icono: {error}")
         return None
 
+def obtenerVersionApp() -> str:
+    rutaVersion = obtenerRutaRecurso("version.txt")
+    try:
+        with open(rutaVersion, "r", encoding = "utf-8") as archivo:
+            return archivo.read().strip()
+    except Exception as error:
+        log("Helpers", f"No se pudo cargar el version: {error}")
+        return "0.0.0"
 
 def log(fuenteLog: str, mensaje: str):
     try:
@@ -501,7 +534,7 @@ def crearBarraBusqueda(contenedorPadre, alCambiar, textoPlaceholder = "Buscar...
         contenedorPadre = marcoFiltro,
         comando = limpiar,
         colorFondo = colorFondoMarco,
-        rutaImagen = "iconos/cerrar.png",
+        rutaImagen = iconos["cerrar"],
         expandir = True,
         empaquetar = False
     )

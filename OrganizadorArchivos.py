@@ -84,7 +84,7 @@ def limpiarArchivosTempAntiguos():
 class Organizador:
     def __init__(self):
         self.ventana = Tk()
-        self.iconoApp = configurarIconoGlobal(self.ventana, "iconos/app.ico")
+        self.iconoApp = configurarIconoGlobal(self.ventana, iconos["app"])
         self.crearBarraMenu()
         self.ventana.update_idletasks()
 
@@ -173,13 +173,13 @@ class Organizador:
         self.lblTiempoVideo = None
 
         # Iconos pre cargados
-        self.iconoPlay = cargarIcono("iconos/play.png", (20, 20))
-        self.iconoPausa = cargarIcono("iconos/pausa.png", (20, 20))
-        self.iconoActivarAudio = cargarIcono("iconos/activarAudio.png", (20, 20))
-        self.iconoSilenciarAudio = cargarIcono("iconos/silenciarAudio.png", (20, 20))
-        self.iconoPDF = cargarIcono("iconos/pdf.png", (120, 120))
-        self.iconoTXT = cargarIcono("iconos/txt.png", (120, 120))
-        self.iconoExcel = cargarIcono("iconos/excel.png", (120, 120))
+        self.iconoPlay = cargarIcono(iconos["play"], (20, 20))
+        self.iconoPausa = cargarIcono(iconos["pausa"], (20, 20))
+        self.iconoActivarAudio = cargarIcono(iconos["activarAudio"], (20, 20))
+        self.iconoSilenciarAudio = cargarIcono(iconos["silenciarAudio"], (20, 20))
+        self.iconoPDF = cargarIcono(iconos["pdf"], (120, 120))
+        self.iconoTXT = cargarIcono(iconos["txt"], (120, 120))
+        self.iconoExcel = cargarIcono(iconos["excel"], (120, 120))
 
         # Configuraciones de Ventana Principal
         self.ventana.title("Organizador de Archivos")
@@ -472,8 +472,8 @@ class Organizador:
         # CONFIGURACIÓN
         Label(panelIzquierdo, text = "CONFIGURACIÓN", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(pady = (20, 5), anchor = "w", padx = 15)
 
-        crearBoton(contenedorPadre = panelIzquierdo, texto = "Origen", comando = self.seleccionarCarpeta, colorFondo = COLOR_ACCENT, rutaImagen = "iconos/carpetaIcono.png")
-        crearBoton(contenedorPadre = panelIzquierdo, texto = "Destino", comando = self.carpetaPrincipalDestino, colorFondo = COLOR_ACCENT, rutaImagen = "iconos/carpetaIcono.png")
+        crearBoton(contenedorPadre = panelIzquierdo, texto = "Origen", comando = self.seleccionarCarpeta, colorFondo = COLOR_ACCENT, rutaImagen = iconos["carpeta"])
+        crearBoton(contenedorPadre = panelIzquierdo, texto = "Destino", comando = self.carpetaPrincipalDestino, colorFondo = COLOR_ACCENT, rutaImagen = iconos["carpeta"])
 
         # Separador
         Frame(panelIzquierdo, bg = COLOR_SURFACE, height = 2).pack(fill = 'x', padx = 15, pady = 15)
@@ -506,14 +506,14 @@ class Organizador:
         # ACCIONES
         Label(panelIzquierdo, text = "ACCIONES", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_SEC, font = FONT_LABELS).pack(pady = (5, 5), anchor = "w", padx = 15)
 
-        crearBoton(contenedorPadre = panelIzquierdo, texto = "Nueva Carpeta", comando = self.nuevaCarpetaPopup, colorFondo = COLOR_BTN_SEC, rutaImagen = "iconos/agregarIcono.png")
-        crearBoton(contenedorPadre = panelIzquierdo, texto = "Herramientas", comando = self.menuHerramientas, colorFondo = COLOR_WARNING, rutaImagen = "iconos/herramientasIcono.png")
+        crearBoton(contenedorPadre = panelIzquierdo, texto = "Nueva Carpeta", comando = self.nuevaCarpetaPopup, colorFondo = COLOR_BTN_SEC, rutaImagen = iconos["agregar"])
+        crearBoton(contenedorPadre = panelIzquierdo, texto = "Herramientas", comando = self.menuHerramientas, colorFondo = COLOR_WARNING, rutaImagen = iconos["herramientas"])
         self.btnDeshacer = crearBoton(
             contenedorPadre = panelIzquierdo,
             texto = "Deshacer Último",
             comando = self.deshacerUltimoMovimiento,
             colorFondo = COLOR_DANGER,
-            rutaImagen = "iconos/deshacer.png"
+            rutaImagen = iconos["deshacer"]
         )
         self.btnDeshacer.config(state = 'disabled')
         self.lblHistorial = Label(panelIzquierdo, text = "0 movimientos", bg = COLOR_SIDEBAR, fg = COLOR_TEXT_MUTED, font = FONT_MAIN)
@@ -533,7 +533,7 @@ class Organizador:
             texto = "Eliminar",
             comando = self.eliminarArchivoActual,
             colorFondo = COLOR_DANGER,
-            rutaImagen = "iconos/eliminar.png",
+            rutaImagen = iconos["eliminar"],
             tamanoImagen = (20, 20),
             empaquetar = False
         )
@@ -627,7 +627,7 @@ class Organizador:
             comando = self.elementoAnterior,
             colorFondo = COLOR_SURFACE,
             fuente = FONT_BUTTON,
-            rutaImagen = "iconos/anterior.png",
+            rutaImagen = iconos["anterior"],
             tamanoImagen = (30, 30),
             relleno = (20, 12),
             posicionImagen = "left",
@@ -640,7 +640,7 @@ class Organizador:
             comando = self.elementoSiguiente,
             colorFondo = COLOR_SURFACE,
             fuente = FONT_BUTTON,
-            rutaImagen = "iconos/siguiente.png",
+            rutaImagen = iconos["siguiente"],
             tamanoImagen = (30, 30),
             relleno = (20, 12),
             posicionImagen = "right",
@@ -963,7 +963,7 @@ class Organizador:
                 self.scrollFrame,
                 f"  {carpeta}",
                 comando = lambda c = carpeta: self.clasificar(c),
-                rutaImagen = "iconos/carpetaIcono.png"
+                rutaImagen = iconos["carpeta"]
             )
             btnCarpeta.config(anchor = "w", padx = 8, pady = 6)
             btnCarpeta.pack(fill = 'x', padx = 2, pady = 1)
@@ -1111,7 +1111,7 @@ class Organizador:
             texto = "Cambiar Referencias",
             comando = guardarYReentrenar,
             colorFondo = COLOR_ACCENT,
-            rutaImagen = "iconos/cambio.png",
+            rutaImagen = iconos["cambio"],
             tamanoImagen = (16, 16),
             relleno = (12, 8),
             expandir = False
@@ -1244,14 +1244,14 @@ class Organizador:
             contenedorPadre = self.frameControlesVideo,
             comando = self.alternarPausaVideo,
             colorFondo = COLOR_CARD,
-            rutaImagen = "iconos/pausa.png",
+            rutaImagen = iconos["pausa"],
             tamanoImagen = (20, 20),
             relleno = (8, 8),
             expandir = False
         )
         self.btnPausaVideo.pack(side = "left", padx = (0, 8))
 
-        iconoAudioInicial = "iconos/activarAudio.png" if self.videoSilenciado else "iconos/silenciarAudio.png"
+        iconoAudioInicial = iconos["activarAudio"] if self.videoSilenciado else iconos["desactivarAudio"]
         self.btnSilencioVideo = crearBoton(
             contenedorPadre = self.frameControlesVideo,
             comando = self.alternarSilencioVideo,
@@ -1459,7 +1459,7 @@ class Organizador:
                     texto = "Recortar Imagen",
                     comando = lambda: self.abrirEditor(contenido),
                     colorFondo = COLOR_SURFACE,
-                    rutaImagen = "iconos/recortarIcono.png"
+                    rutaImagen = iconos["recortar"]
                 )
                 btnEdit.place(relx=0.95, rely=0.05, anchor="ne")
             except Exception as error:
@@ -1479,7 +1479,7 @@ class Organizador:
                 texto = "Recortar Video",
                 comando = lambda: self.abrirEditorVideo(contenido),
                 colorFondo = COLOR_SURFACE,
-                rutaImagen = "iconos/recortarIcono.png"
+                rutaImagen = iconos["recortar"]
             )
             btnCrop.place(relx=0.95, rely=0.05, anchor="ne")
 
